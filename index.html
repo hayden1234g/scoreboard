@@ -420,13 +420,10 @@ function toGame(sp, e, ranks, confs) {
     best: Math.min(...teams.map(t => t.rank || 99)), other: Math.max(...teams.map(t => t.rank || 99)) };
 }
 
-/* The game's name from ESPN ("Rose Bowl Game - CFP Quarterfinal", "SEC Championship", "AFC Wild Card Playoffs",
-   "West Finals - Game 2"). Always shown in the postseason; in the regular season only when it names a title game,
-   tournament or round, so early-season events like "Lafayette Classic" or "NFL Berlin Game" stay off. */
-function gameLabel(note, postseason) {
-  note = String(note || "").trim();
-  if (!note) return "";
-  return postseason || /championship|tournament|bowl|playoff|final|cup|round/i.test(note) ? note : "";
+/* The game's name from ESPN, whenever it has one: "Rose Bowl Game - CFP Quarterfinal", "SEC Championship",
+   "AFC Wild Card Playoffs", "West Finals - Game 2", "Lafayette Classic", "NFL Berlin Game". */
+function gameLabel(note) {
+  return String(note || "").trim();
 }
 
 // top line of a card / game header: the game's name, then "Neutral site · City, ST" when neither team is at home
