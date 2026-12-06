@@ -137,6 +137,17 @@ svg.field .yd { fill: #fff; fill-opacity: .5; font: 3px var(--body); text-anchor
 .live-card .play { grid-template-columns: 64px 1fr auto; }
 .gnote { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--star); margin-bottom: 4px; }
 .gnote .neu { color: var(--muted); }
+.ab { padding: 9px 12px; border-top: 1px solid var(--line); background: var(--surface-2); }
+.ab.score { box-shadow: inset 3px 0 0 var(--star); }
+.ab-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.ab-top .s { font-weight: 700; }
+.ab-res { font-weight: 600; margin-top: 2px; }
+.ab-ev { font-size: 12px; margin-top: 2px; }
+.pitches { margin-top: 6px; display: grid; gap: 3px; }
+.pt { display: grid; grid-template-columns: 22px auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+.pt .dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #111; }
+.pc.b { background: var(--good); } .pc.s { background: var(--live); } .pc.x { background: #5aa9ff; }
 tr.favrow td { background: rgba(245,192,74,.08); }
 .scroll table tr.favrow td:first-child { background: #2a2a24; }
 </style>
@@ -160,9 +171,10 @@ const SPORTS = {
   wbb:  { label: "NCAAW", name: "Women's College Basketball", path: "basketball/womens-college-basketball", groups: "50", college: true, mode: "day", pbp: "plays" },
   nba:  { label: "NBA",  name: "NBA",                    path: "basketball/nba",                                       mode: "day",   pbp: null },
   nhl:  { label: "NHL",  name: "NHL",                    path: "hockey/nhl",                                           mode: "day",   pbp: null },
+  mlb:  { label: "MLB",  name: "MLB",                    path: "baseball/mlb",                                         mode: "day",   pbp: "baseball" },
   epl:  { label: "EPL",  name: "Premier League",         path: "soccer/eng.1",                                         mode: "matchweek", pbp: "soccer" },
 };
-const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "epl"];
+const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "mlb", "epl"];
 
 const memo = new Map(); // url -> {t, p}
 async function getJSON(url, maxAgeMs = 15000) {
@@ -510,8 +522,9 @@ async function renderGame(r, quiet) {
   const n = Math.max(ls[0].length, ls[1].length);
   if (n && showScore && s.pbp !== "soccer") {
     const head = Array.from({ length: n }, (_, i) => `<th>${i + 1}</th>`).join("");
-    html += `<h2>Line score</h2><div class="scroll"><table><tr><th></th>${head}<th>T</th></tr>` +
-      cs.map((x, k) => `<tr><td>${esc(x.team?.abbreviation)}</td>${Array.from({ length: n }, (_, i) => `<td>${esc(ls[k][i]?.displayValue ?? "")}</td>`).join("")}<td><b>${esc(x.score)}</b></td></tr>`).join("") + `</table></div>`;
+    const rhe = s.pbp === "baseball";
+    html += `<h2>Line score</h2><div class="scroll"><table><tr><th></th>${head}${rhe ? "<th>R</th><th>H</th><th>E</th>" : "<th>T</th>"}</tr>` +
+      cs.map((x, k) => `<tr><td>${esc(x.team?.abbreviation)}</td>${Array.from({ length: n }, (_, i) => `<td>${esc(ls[k][i]?.displayValue ?? "")}</td>`).join("")}<td><b>${esc(x.score)}</b></td>${rhe ? `<td>${esc(x.hits ?? "")}</td><td>${esc(x.errors ?? "")}</td>` : ""}</tr>`).join("") + `</table></div>`;
   }
 
   if (s.pbp === "drives" && st.state === "in") html += await liveFootball(sp, d, comp, cs);
@@ -603,7 +616,7 @@ function boxHTML(sp, d, cs, state) {
   let html = "", teamStats = "";
   // team stats side by side (shown after the player tables)
   const tt = ["away", "home"].map(h => (bs.teams || []).find(t => t.homeAway === h) || (bs.teams || [])[h === "away" ? 0 : 1]);
-  if (tt[0]?.statistics?.length && tt[1]?.statistics?.length) {
+  if (tt[0]?.statistics?.length && tt[1]?.statistics?.length && !tt[0].statistics[0]?.stats) {
     const b = new Map(tt[1].statistics.map(x => [x.name || x.label, x]));
     const rows = tt[0].statistics.filter(x => b.has(x.name || x.label)).map(x => {
       const y = b.get(x.name || x.label);
@@ -670,6 +683,7 @@ function pbpHTML(sp, d, cs) {
         plays.map(p => `<div class="play ${p.scoringPlay ? "score" : ""}"><span class="t">${esc(p.start?.downDistanceText || p.clock?.displayValue || "")}</span><span>${esc(p.text)}</span></div>`).join("") + `</details>`;
     }).join("") + `</div>`;
   }
+  if (kind === "baseball") return pitchesHTML(d, cs);
   if (kind === "soccer") {
     const ev = (d.keyEvents || []).filter(e => !/kickoff|start|end/i.test(e.type?.type || "") || /goal|card|sub/i.test(e.type?.text || ""));
     const list = (ev.length ? ev : d.keyEvents || []).slice().reverse();
@@ -688,6 +702,60 @@ function pbpHTML(sp, d, cs) {
     const t = teamById.get(String(p.team?.id));
     return `<div class="play ${p.scoringPlay ? "score" : ""}"><span class="t">${esc(p.period?.displayValue?.replace(/ (Quarter|Half|Period)$/, "") || "")}<br>${esc(p.clock?.displayValue || "")}</span>
       <span>${t ? `<b>${esc(t.abbreviation)}</b> ` : ""}${esc(p.text)}</span><span class="s">${esc(p.awayScore)}–${esc(p.homeScore)}</span></div>`;
+  }).join("") + `</div>`;
+}
+
+/* Baseball: half-innings (newest first, latest open), each at-bat with its result and every pitch:
+   result, speed and pitch type. Green = ball, red = strike, blue = put in play. */
+function pitchesHTML(d, cs) {
+  const halves = [], byKey = new Map();
+  for (const p of d.plays || []) {
+    const per = p.period || {};
+    if (!/^(Top|Bottom)$/.test(per.type || "")) continue;
+    const key = per.type + per.number;
+    let h = byKey.get(key);
+    if (!h) { h = { key, top: per.type === "Top", num: per.number, label: per.displayValue, abs: [], byAb: new Map() }; byKey.set(key, h); halves.push(h); }
+    if (p.type?.type === "start-inning" || p.type?.type === "end-inning") continue;
+    const id = p.atBatId || p.id;
+    let ab = h.byAb.get(id);
+    if (!ab) { ab = { who: "", pitches: [], results: [], events: [], away: null, home: null, scoring: false }; h.byAb.set(id, ab); h.abs.push(ab); }
+    const t = p.type?.type || "";
+    if (t === "start-batterpitcher") ab.who = p.text || "";
+    else if (p.summaryType === "P") ab.pitches.push(p);
+    else if (t === "play-result") ab.results.push(p.text || "");
+    else if (t !== "end-batterpitcher" && p.text && !ab.events.includes(p.text)) ab.events.push(p.text);
+    if (p.awayScore != null) { ab.away = p.awayScore; ab.home = p.homeScore; }
+    if (p.scoringPlay) ab.scoring = true;
+  }
+  if (!halves.length) return `<div class="msg">No pitches yet.</div>`;
+  halves.reverse();
+  if (!gameUI.open.size) gameUI.open.add(halves[0].key);
+  const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+  const kindOf = p => /in play/i.test(p.text || "") ? "x" : /ball|hit-by|pitchout|intent/i.test(p.type?.type || "") && !/foul/i.test(p.type?.type || "") ? "b" : "s";
+  return `<h2>Pitch by pitch · newest first</h2><div class="plays">` + halves.map(h => {
+    const team = cs[h.top ? 0 : 1];
+    const runs = team.linescores?.[h.num - 1]?.displayValue;
+    const last = [...h.abs].reverse().find(a => a.away != null);
+    return `<details class="drive" data-id="${esc(h.key)}" ${gameUI.open.has(h.key) ? "open" : ""}>
+      <summary>${img(logo(team.team))}<span><span class="res">${h.top ? "Top" : "Bottom"} ${ord(h.num)}</span><br><span class="dim">${esc(team.team?.abbreviation || "")} batting${runs != null && runs !== "" ? ` · ${esc(runs)} run${runs === "1" ? "" : "s"}` : ""}</span></span>
+      <span class="s dim">${last ? esc(last.away) + "–" + esc(last.home) : ""}</span></summary>` +
+      [...h.abs].reverse().filter(a => a.who || a.results.length || a.events.length).map(a => {
+        const who = a.who.replace(/^(.*) pitches to (.*)$/, "$2 vs $1");
+        const result = a.results[a.results.length - 1] || "";
+        const events = [...new Set([...a.events, ...a.results.slice(0, -1)])].filter(e => e !== result);
+        return `<div class="ab ${a.scoring ? "score" : ""}">
+          <div class="ab-top"><span class="dim">${esc(who)}</span>${a.scoring ? `<span class="s">${esc(a.away)}–${esc(a.home)}</span>` : ""}</div>
+          ${result ? `<div class="ab-res">${esc(result)}</div>` : ""}
+          ${events.map(e => `<div class="ab-ev dim">${esc(e)}</div>`).join("")}
+          ${a.pitches.length ? `<div class="pitches">${a.pitches.map((p, i) => {
+            const k = kindOf(p);
+            const res = k === "x" ? "In play" : (p.type?.text || "");
+            const c = p.resultCount || {};
+            return `<div class="pt"><span class="pc ${k}">${i + 1}</span><span>${esc(res)}</span>
+              <span class="dim">${p.pitchVelocity ? esc(p.pitchVelocity) + " mph " : ""}${esc(p.pitchType?.text || "")}</span><span class="dim cnt">${k === "x" ? "" : `${esc(c.balls ?? "")}-${esc(c.strikes ?? "")}`}</span></div>`;
+          }).join("")}</div>` : ""}
+        </div>`;
+      }).join("") + `</details>`;
   }).join("") + `</div>`;
 }
 
@@ -863,6 +931,7 @@ const STAND_COLS = {
   nfl: [["W", "wins"], ["L", "losses"], ["T", "ties"], ["PCT", "winPercent"], ["DIV", "divisionRecord"], ["PF", "pointsFor"], ["PA", "pointsAgainst"], ["DIFF", "pointDifferential"], ["STRK", "streak"]],
   nba: [["W", "wins"], ["L", "losses"], ["PCT", "winPercent"], ["GB", "gamesBehind"], ["L10", "Last Ten Games"], ["STRK", "streak"], ["HOME", "Home"], ["AWAY", "Road"]],
   nhl: [["GP", "gamesPlayed"], ["W", "wins"], ["L", "losses"], ["OTL", "otLosses"], ["PTS", "points"], ["GF", "pointsFor"], ["GA", "pointsAgainst"], ["DIFF", "pointDifferential"], ["L10", "Last Ten Games"], ["STRK", "streak"]],
+  mlb: [["W", "wins"], ["L", "losses"], ["PCT", "winPercent"], ["GB", "gamesBehind"], ["L10", "Last Ten Games"], ["STRK", "streak"], ["HOME", "Home"], ["AWAY", "Road"], ["RS", "pointsFor"], ["RA", "pointsAgainst"], ["DIFF", "pointDifferential"]],
   epl: [["PTS", "points"], ["GP", "gamesPlayed"], ["W", "wins"], ["D", "ties"], ["L", "losses"], ["GD", "pointDifferential"], ["GF", "pointsFor"], ["GA", "pointsAgainst"]],
 };
 const HAS_STANDINGS = sp => !!STAND_COLS[sp];
@@ -873,7 +942,7 @@ async function renderStandings(r) {
   const split = sp !== "epl";
   const lvl = split ? store.get("stand." + sp, sp === "nba" ? "conf" : "div") : "conf";
   $("sub").innerHTML = `<a class="tog" href="#/scores/${sp}">‹ Scores</a>` + (split ? ["div", "conf"].map(k =>
-    `<button class="tog ${lvl === k ? "on" : ""}" onclick="store.set('stand.${sp}','${k}');render()">${k === "div" ? "Division" : "Conference"}</button>`).join("") : "");
+    `<button class="tog ${lvl === k ? "on" : ""}" onclick="store.set('stand.${sp}','${k}');render()">${k === "div" ? "Division" : sp === "mlb" ? "League" : "Conference"}</button>`).join("") : "");
   $("main").innerHTML = `<div class="msg">Loading standings…</div>`;
   let d;
   try { d = await api.standings(sp, lvl === "div" ? "level=3" : ""); }
@@ -944,7 +1013,7 @@ async function renderTeam(r) {
 
   const typeOf = e => e.seasonType?.name || "";
   const multi = new Set(evs.map(typeOf)).size > 1;
-  if (!multi && evs.length) html += `<h2>${esc(team.seasonSummary || "Season")} · ${evs.length} games</h2>`;
+  if (!multi && evs.length) html += `<h2>${esc(ds[0]?.requestedSeason?.displayName || team.seasonSummary || "Season")} · ${evs.length} games</h2>`;
   let lastType = null;
   const nextId = evs.find(e => state(e) !== "post")?.id;
   for (const e of evs) {

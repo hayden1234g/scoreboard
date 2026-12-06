@@ -4,15 +4,17 @@ A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend
 
 | Sport | Picker | Game page |
 |---|---|---|
-| College football | Week | Box score, drives |
-| NFL | Week | Box score, drives |
+| College football | Week | Box score, drives, live down and distance |
+| NFL | Week | Box score, drives, live down and distance |
 | Men's and women's college basketball | Day | Box score, play-by-play |
 | NBA, NHL | Day | Box score |
+| MLB | Day | Box score (R H E), pitch by pitch |
 | Premier League | Matchweek | Match stats, timeline |
 
 - **College:** AP, Coaches and CFP ranks on every game. Ranked games are sorted first. Filters for Top 25 and conference, plus a full rankings page with movement, previous rank and points.
 - **Favorites:** the ★ tab shows your teams' games today across every sport, then each team's next game, sorted by date. Star teams from a game page, or in bulk from Settings (⚙): a searchable team picker per sport, with star-all and clear buttons for each college conference. Favorites are saved on the device and pinned to the top of every scoreboard.
-- **Standings:** NFL, NBA and NHL by division or conference (playoff seeds), and the Premier League table with Champions League and relegation zones. Open them from each league's scoreboard.
+- **Standings:** NFL, NBA, NHL and MLB by division or conference/league (playoff seeds), and the Premier League table with Champions League and relegation zones. Open them from each league's scoreboard.
+- **Game names:** bowls, playoff rounds, title games and named events are shown on each game, along with neutral-site games and where they're played.
 - **Team pages:** tap a team name in a game, the rankings, standings or Favorites to see every game this season. Tap any game for its box score.
 - **Settings (⚙):** reorder the sports along the top, or hide the ones you don't follow.
 - **Live:** scores refresh every 20 seconds while games are live, and stop while the app is in the background.
