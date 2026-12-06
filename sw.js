@@ -1,12 +1,27 @@
-// Caches only the app's own files so it opens instantly; scores always come fresh from ESPN.
-const CACHE = "scoreboard-v5";
-const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.png"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
+// Makes the site installable as an app and lets it open on a bad connection.
+// Only this site's own files are cached; live data always comes from the network.
+// Newest version first; if the network hasn't answered in 2.5 s (or is down), the saved copy opens instead.
+const CACHE = "scoreboard-v1";
+const SHELL = ["./", "index.html", "icon.png", "manifest.webmanifest"];
+const WAIT_MS = 2500;
+
+self.addEventListener("install", e => {
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))));
+  self.skipWaiting();
+});
+self.addEventListener("activate", e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
 self.addEventListener("fetch", e => {
-  const url = new URL(e.request.url);
-  if (url.origin !== location.origin || e.request.method !== "GET") return;
-  // network first, cached copy when offline
-  e.respondWith(fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
-    .catch(() => caches.match(e.request).then(r => r || caches.match("index.html"))));
+  const req = e.request;
+  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const net = fetch(req).then(r => { if (r.ok) cache.put(req, r.clone()); return r; });
+    const first = await Promise.race([net.catch(() => null), new Promise(res => setTimeout(res, WAIT_MS))]);
+    if (first) return first;
+    const saved = await cache.match(req, { ignoreSearch: req.mode === "navigate" })
+      || (req.mode === "navigate" ? await cache.match("index.html") : null);
+    return saved || net;
+  })());
 });
