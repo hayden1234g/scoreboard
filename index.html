@@ -582,8 +582,8 @@ async function liveFootball(sp, d, comp, cs) {
 
 function boxHTML(sp, d, cs, state) {
   const bs = d.boxscore || {};
-  let html = "";
-  // team stats side by side
+  let html = "", teamStats = "";
+  // team stats side by side (shown after the player tables)
   const tt = ["away", "home"].map(h => (bs.teams || []).find(t => t.homeAway === h) || (bs.teams || [])[h === "away" ? 0 : 1]);
   if (tt[0]?.statistics?.length && tt[1]?.statistics?.length) {
     const b = new Map(tt[1].statistics.map(x => [x.name || x.label, x]));
@@ -593,7 +593,7 @@ function boxHTML(sp, d, cs, state) {
       if (/possession/i.test(x.label || "")) { av += "%"; hv += "%"; }
       return `<div class="stat2"><span>${esc(av)}</span><span>${esc(x.label || x.name)}</span><span>${esc(hv)}</span></div>`;
     });
-    if (rows.length) html += `<h2>${state === "pre" ? "Season stats" : "Team stats"} · ${esc(cs[0].team?.abbreviation)} / ${esc(cs[1].team?.abbreviation)}</h2><div class="card">${rows.join("")}</div>`;
+    if (rows.length) teamStats = `<h2>${state === "pre" ? "Season stats" : "Team stats"} · ${esc(cs[0].team?.abbreviation)} / ${esc(cs[1].team?.abbreviation)}</h2><div class="card">${rows.join("")}</div>`;
   }
   // player tables: one team at a time (starts on your favorite if only one side is a favorite)
   const hasPlayers = cs.map(c => (bs.players || []).some(x => String(x.team?.id) === String(c.team?.id))
@@ -630,6 +630,7 @@ function boxHTML(sp, d, cs, state) {
         xi.map(p => `${esc(p.jersey || "")} ${esc(p.athlete?.displayName)}`).join(" · ") + `</div>`;
     }
   }
+  html += teamStats;
   return html || `<div class="msg">No box score yet.</div>`;
 }
 
