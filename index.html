@@ -113,7 +113,8 @@ input[type=search] { flex: 1; min-width: 0; background: var(--surface); border: 
 .srow { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .srow:last-child { border-bottom: 0; }
 .srow.off .grow { opacity: .45; }
-.tl { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+/* every text link is underlined; cards, chips and buttons look tappable on their own */
+.tl, main a:not(.game):not(.tog):not(.chip):not(.sched):not(.srow):not(.team) { text-decoration: underline; text-decoration-color: var(--muted); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .hdr a.nm { display: block; font-weight: 600; }
 .sched { display: grid; grid-template-columns: 50px 1fr auto; gap: 8px; align-items: center; padding: 9px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
 .sched .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -723,7 +724,7 @@ function renderSettings() {
       <button class="tog sm ${hid.has(k) ? "" : "on"}" onclick="toggleSport('${k}')">${hid.has(k) ? "Hidden" : "Shown"}</button></div>`).join("") + `</div>`;
   html += `<h2>Favorites</h2><div class="card">` + order.map(k => {
     const n = favsIn(k).length;
-    return `<a class="srow" href="#/teams/${k}"><span class="grow"><b>${esc(SPORTS[k].label)}</b> <span class="dim">${n ? n + " team" + (n > 1 ? "s" : "") : "none"}</span></span><span class="dim">Pick teams ›</span></a>`;
+    return `<a class="srow" href="#/teams/${k}"><span class="grow"><b>${esc(SPORTS[k].label)}</b> <span class="dim">${n ? n + " team" + (n > 1 ? "s" : "") : "none"}</span></span><span class="dim tl">Pick teams</span><span class="dim">&nbsp;›</span></a>`;
   }).join("") + `</div>`;
   $("main").innerHTML = html;
 }
