@@ -119,6 +119,22 @@ input[type=search] { flex: 1; min-width: 0; background: var(--surface); border: 
 .sched { display: grid; grid-template-columns: 50px 1fr auto; gap: 8px; align-items: center; padding: 9px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
 .sched .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sched.nextg { border-color: var(--accent); }
+.seg { display: flex; gap: 6px; margin: 16px 0 4px; }
+.seg button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-weight: 600; cursor: pointer; min-width: 0; }
+.seg button img { width: 20px; height: 20px; object-fit: contain; }
+.seg button.on { border-color: var(--accent); color: var(--accent); }
+.live-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-top: 12px; overflow: hidden; }
+.lc-top { display: flex; align-items: center; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
+.lc-top img { width: 22px; height: 22px; object-fit: contain; }
+.lc-top .dd { margin-left: auto; font-weight: 700; font-size: 15px; }
+.rz { background: rgba(255,93,108,.18); color: var(--live); border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
+svg.field { display: block; width: 100%; height: auto; }
+svg.field .ez { fill: #fff; font: 700 4.2px var(--body); text-anchor: middle; }
+svg.field .yd { fill: #fff; fill-opacity: .5; font: 3px var(--body); text-anchor: middle; }
+.lc-meta { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.lc-meta .tos { color: var(--accent); letter-spacing: 1px; }
+.lc-drive { padding: 9px 12px; font-size: 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.live-card .play { grid-template-columns: 64px 1fr auto; }
 tr.favrow td { background: rgba(245,192,74,.08); }
 .scroll table tr.favrow td:first-child { background: #2a2a24; }
 </style>
@@ -446,11 +462,11 @@ async function renderRankings(r) {
 }
 
 /* ---------- Game view ---------- */
-const gameUI = { tab: null, open: new Set() };
+const gameUI = { tab: null, open: new Set(), boxTeam: null };
 async function renderGame(r, quiet) {
   const { sp, a: id } = r, s = SPORTS[sp];
   $("sub").innerHTML = `<a class="tog" href="javascript:history.length>1?history.back():go('#/scores/${sp}')">‹ Scores</a>`;
-  if (!quiet) { $("main").innerHTML = `<div class="msg">Loading game…</div>`; gameUI.tab = null; gameUI.open.clear(); }
+  if (!quiet) { $("main").innerHTML = `<div class="msg">Loading game…</div>`; gameUI.tab = null; gameUI.open.clear(); gameUI.boxTeam = null; }
   let d, ranks;
   try { [d, ranks] = await Promise.all([api.summary(sp, id), rankMap(sp)]); }
   catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load this game (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
@@ -480,6 +496,8 @@ async function renderGame(r, quiet) {
       cs.map((x, k) => `<tr><td>${esc(x.team?.abbreviation)}</td>${Array.from({ length: n }, (_, i) => `<td>${esc(ls[k][i]?.displayValue ?? "")}</td>`).join("")}<td><b>${esc(x.score)}</b></td></tr>`).join("") + `</table></div>`;
   }
 
+  if (s.pbp === "drives" && st.state === "in") html += await liveFootball(sp, d, comp, cs);
+
   const tabs = [["box", s.pbp === "soccer" ? "Match stats" : "Box score"]];
   if (s.pbp) tabs.push(["pbp", s.pbp === "drives" ? "Drives" : s.pbp === "soccer" ? "Timeline" : "Play-by-play"]);
   if (!gameUI.tab) gameUI.tab = "box";
@@ -492,6 +510,74 @@ async function renderGame(r, quiet) {
   if (quiet) window.scrollTo(0, y);
   document.querySelectorAll("details.drive").forEach(el => el.addEventListener("toggle", () => el.open ? gameUI.open.add(el.dataset.id) : gameUI.open.delete(el.dataset.id)));
   scheduleRefresh(st.state === "in" ? 15000 : 0);
+}
+
+/* Live football card: down, distance, field position on a drawn field, timeouts, and this drive's plays.
+   Down/distance/timeouts come from the scoreboard (the game summary doesn't carry them); if that's
+   unavailable, the end of the latest play is used instead. */
+async function liveFootball(sp, d, comp, cs) {
+  const drive = d.drives?.current;
+  const plays = drive?.plays || [];
+  const lastEnd = plays[plays.length - 1]?.end || null;
+  let sit = null;
+  try {
+    const sb = await api.scoreboard(sp, { dates: ymd(new Date(comp.date)) });
+    sit = sb.events?.find(e => e.id === comp.id)?.competitions?.[0]?.situation || null;
+  } catch {}
+  const st = comp.status?.type || {};
+  if (/half/i.test(st.detail || "") && !plays.length) return "";
+  const possId = String(sit?.possession || lastEnd?.team?.id || cs.find(c => c.possession)?.team?.id || drive?.team?.id || "");
+  const off = cs.find(c => String(c.team?.id) === possId);
+  const down = sit?.down ?? lastEnd?.down, dist = sit?.distance ?? lastEnd?.distance;
+  const ddText = sit?.downDistanceText || lastEnd?.downDistanceText || "";
+  const posText = sit?.possessionText || lastEnd?.possessionText || "";
+  // yards to the end zone: from the play if we have it, else from "ATL 19" (own side = 100 - 19)
+  let yte = lastEnd?.yardsToEndzone;
+  if (sit?.possessionText && off) {
+    const m = /^(\S+)\s+(\d+)$/.exec(sit.possessionText);
+    if (m) yte = m[1] === off.team?.abbreviation ? 100 - +m[2] : +m[2];
+    else if (/50/.test(sit.possessionText)) yte = 50;
+  }
+  let html = `<div class="live-card">`;
+  if (off && down && yte != null) {
+    // drawn like TV: the away team attacks the right end zone (the home team's), the home team attacks left
+    const right = off.homeAway === "away";
+    const X = ytg => 10 + (right ? 100 - ytg : ytg);          // field x in a 0..120 box (10-yard end zones)
+    const ball = X(yte), line = X(Math.max(yte - (dist || 0), 0));
+    const col = c => "#" + String(c?.team?.color || "555").replace("#", "");
+    const lines = Array.from({ length: 9 }, (_, i) => 20 + i * 10);
+    html += `<div class="lc-top">${img(logo(off.team))}<b>${esc(off.team?.abbreviation)}</b><span class="dim">ball</span>
+        <span class="dd">${esc(ddText || `${down} & ${dist}`)}</span>${sit?.isRedZone ? `<span class="rz">Red zone</span>` : ""}</div>
+      <svg class="field" viewBox="0 0 120 26" role="img" aria-label="${esc(ddText)}">
+        <rect x="0" y="0" width="120" height="26" fill="#1f5133"/>
+        <rect x="0" y="0" width="10" height="26" fill="${esc(col(cs[0]))}" opacity=".85"/><rect x="110" y="0" width="10" height="26" fill="${esc(col(cs[1]))}" opacity=".85"/>
+        <text x="5" y="14.5" class="ez" transform="rotate(-90 5 13)">${esc(cs[0].team?.abbreviation)}</text>
+        <text x="115" y="14.5" class="ez" transform="rotate(90 115 13)">${esc(cs[1].team?.abbreviation)}</text>
+        ${lines.map(x => `<line x1="${x}" y1="0" x2="${x}" y2="26" stroke="#ffffff" stroke-opacity="${x === 60 ? .55 : .25}" stroke-width=".35"/>`).join("")}
+        ${lines.map(x => `<text x="${x}" y="24.5" class="yd">${50 - Math.abs(x - 60)}</text>`).join("")}
+        ${dist && Math.abs(line - ball) > .1 ? `<rect x="${Math.min(ball, line)}" y="2" width="${Math.abs(line - ball)}" height="18" fill="#f5c04a" opacity=".18"/>
+          <line x1="${line}" y1="0" x2="${line}" y2="22" stroke="#f5c04a" stroke-width=".8"/>` : ""}
+        <line x1="${ball}" y1="0" x2="${ball}" y2="22" stroke="#5aa9ff" stroke-width=".8"/>
+        <path d="M${ball} 8.5 l${right ? 3.2 : -3.2} 2.5 l${right ? -3.2 : 3.2} 2.5 z" fill="#ffffff"/>
+      </svg>`;
+    const to = n => n == null ? "" : "●".repeat(Math.max(0, n)) + `<span class="dim">${"●".repeat(Math.max(0, 3 - n))}</span>`;
+    if (sit && (sit.awayTimeouts != null || sit.homeTimeouts != null))
+      html += `<div class="lc-meta"><span>Timeouts</span><span>${esc(cs[0].team?.abbreviation)} <span class="tos">${to(sit.awayTimeouts)}</span></span><span>${esc(cs[1].team?.abbreviation)} <span class="tos">${to(sit.homeTimeouts)}</span></span><span class="dim">${esc(posText)}</span></div>`;
+  } else if (sit?.lastPlay?.text) {
+    html += `<div class="lc-top"><span class="dim">${esc(sit.lastPlay.text)}</span></div>`;
+  }
+  if (plays.length) {
+    const dt = cs.find(c => String(c.team?.id) === String(drive.team?.id))?.team || drive.team || {};
+    // ESPN opens the next drive only after its first snap: until then the latest drive belongs to the other team
+    const fresh = !off || String(drive.team?.id) === String(off.team?.id);
+    html += `<div class="lc-drive"><b>${fresh ? "This drive" : "Last drive"}</b> · ${esc(dt.abbreviation || "")} · ${esc(drive.description || "")}${drive.start?.text ? ` · from ${esc(drive.start.text)}` : ""}</div>` +
+      [...plays].reverse().map(p => {
+        const y = p.statYardage;
+        return `<div class="play ${p.scoringPlay ? "score" : ""}"><span class="t">${esc(p.start?.shortDownDistanceText || p.clock?.displayValue || "")}${p.start?.possessionText ? `<br>${esc(p.start.possessionText)}` : ""}</span>
+          <span>${esc(p.text)}</span><span class="s ${y > 0 ? "up" : y < 0 ? "down" : ""}">${y ? (y > 0 ? "+" : "") + y : ""}</span></div>`;
+      }).join("");
+  }
+  return html + `</div>`;
 }
 
 function boxHTML(sp, d, cs, state) {
@@ -509,16 +595,26 @@ function boxHTML(sp, d, cs, state) {
     });
     if (rows.length) html += `<h2>${state === "pre" ? "Season stats" : "Team stats"} · ${esc(cs[0].team?.abbreviation)} / ${esc(cs[1].team?.abbreviation)}</h2><div class="card">${rows.join("")}</div>`;
   }
-  // player tables
-  for (const side of ["away", "home"]) {
+  // player tables: one team at a time (starts on your favorite if only one side is a favorite)
+  const hasPlayers = cs.map(c => (bs.players || []).some(x => String(x.team?.id) === String(c.team?.id))
+    || (SPORTS[sp].pbp === "soccer" && (d.rosters || []).some(r => String(r.team?.id) === String(c.team?.id))));
+  if (!gameUI.boxTeam) gameUI.boxTeam = isFav(sp, cs[1].team?.id) && !isFav(sp, cs[0].team?.id) ? "home" : "away";
+  if (hasPlayers.some(Boolean)) html += `<div class="seg">${cs.map((c, i) => {
+    const k = i ? "home" : "away";
+    return `<button class="${gameUI.boxTeam === k ? "on" : ""}" onclick="gameUI.boxTeam='${k}';render(true)">${img(logo(c.team))}${esc(c.team?.shortDisplayName || c.team?.abbreviation)}</button>`;
+  }).join("")}</div>`;
+  for (const side of [gameUI.boxTeam]) {
     const team = cs[side === "away" ? 0 : 1];
     const p = (bs.players || []).find(x => String(x.team?.id) === String(team.team?.id));
     if (!p) continue;
     for (const g of p.statistics || []) {
       const ath = (g.athletes || []).filter(a => a.stats?.length);
       if (!ath.length || !g.labels?.length) continue;
-      const title = g.text || g.name || g.type || "";
-      html += `<h2>${esc(team.team?.shortDisplayName || team.team?.displayName || team.team?.abbreviation)}${title ? " · " + esc(title.replace(/^./, c => c.toUpperCase())) : ""}</h2>
+      // the picker above already names the team, so "Detroit Passing" becomes "Passing"
+      let title = g.text || g.name || g.type || "";
+      const loc = team.team?.location || "";
+      if (loc && title.startsWith(loc + " ")) title = title.slice(loc.length + 1);
+      html += `<h2>${title ? esc(title.replace(/^./, c => c.toUpperCase())) : "Players"}</h2>
         <div class="scroll"><table><tr><th>Player</th>${g.labels.map(l => `<th>${esc(l)}</th>`).join("")}</tr>` +
         ath.map(a => `<tr${a.didNotPlay ? ' class="dim"' : ""}><td>${esc(a.athlete?.shortName || a.athlete?.displayName)}${a.starter ? "" : ""}</td>${a.stats.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") +
         (g.totals?.length ? `<tr><td><b>Team</b></td>${g.totals.map(v => `<td><b>${esc(v)}</b></td>`).join("")}</tr>` : "") + `</table></div>`;
@@ -526,10 +622,11 @@ function boxHTML(sp, d, cs, state) {
   }
   // soccer: lineups come under rosters, not boxscore.players
   if (SPORTS[sp].pbp === "soccer" && d.rosters?.length) {
-    for (const r of d.rosters) {
+    const pick = String(cs[gameUI.boxTeam === "home" ? 1 : 0].team?.id);
+    for (const r of d.rosters.filter(r => String(r.team?.id) === pick)) {
       const xi = (r.roster || []).filter(p => p.starter);
       if (!xi.length) continue;
-      html += `<h2>${esc(r.team?.shortDisplayName || r.team?.displayName)} · Starting XI${r.formation ? " (" + esc(r.formation) + ")" : ""}</h2><div class="card" style="padding:8px 12px">` +
+      html += `<h2>Starting XI${r.formation ? " (" + esc(r.formation) + ")" : ""}</h2><div class="card" style="padding:8px 12px">` +
         xi.map(p => `${esc(p.jersey || "")} ${esc(p.athlete?.displayName)}`).join(" · ") + `</div>`;
     }
   }
