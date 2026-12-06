@@ -113,6 +113,13 @@ input[type=search] { flex: 1; min-width: 0; background: var(--surface); border: 
 .srow { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .srow:last-child { border-bottom: 0; }
 .srow.off .grow { opacity: .45; }
+.tl { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.hdr a.nm { display: block; font-weight: 600; }
+.sched { display: grid; grid-template-columns: 50px 1fr auto; gap: 8px; align-items: center; padding: 9px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
+.sched .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sched.nextg { border-color: var(--accent); }
+tr.favrow td { background: rgba(245,192,74,.08); }
+.scroll table tr.favrow td:first-child { background: #2a2a24; }
 </style>
 </head>
 <body>
@@ -156,7 +163,7 @@ const api = {
   },
   rankings: sp => getJSON(`${ESPN}/${SPORTS[sp].path}/rankings`, 30 * 60e3),
   // conferences and their teams (college); the standings feed lives under /apis/v2, not /apis/site/v2
-  standings: sp => getJSON(`https://site.api.espn.com/apis/v2/sports/${SPORTS[sp].path}/standings`, 12 * 3600e3),
+  standings: (sp, q = "") => getJSON(`https://site.api.espn.com/apis/v2/sports/${SPORTS[sp].path}/standings${q ? "?" + q : ""}`, SPORTS[sp].college ? 12 * 3600e3 : 10 * 60e3),
   teams: sp => getJSON(`${ESPN}/${SPORTS[sp].path}/teams?limit=1000`, 24 * 3600e3),
   schedule: (sp, id, q = "") => getJSON(`${ESPN}/${SPORTS[sp].path}/teams/${id}/schedule${q ? "?" + q : ""}`, 20 * 60e3),
   summary: (sp, id) => getJSON(`${ESPN}/${SPORTS[sp].path}/summary?event=${id}`, 10000),
@@ -188,7 +195,7 @@ const logo = t => t?.logo || t?.logos?.[0]?.href || "";
 const img = src => src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<img alt="">`;
 
 /* ---------- Routing: #/scores/cfb[/key]  #/rankings/cfb  #/game/cfb/ID  #/favs  #/teams/cfb  #/settings ---------- */
-const VIEWS = ["scores", "rankings", "game", "favs", "teams", "settings"];
+const VIEWS = ["scores", "rankings", "standings", "game", "team", "favs", "teams", "settings"];
 function route() {
   let [view, sp, a] = location.hash.replace(/^#\/?/, "").split("/");
   if (!VIEWS.includes(view)) view = "scores";
@@ -198,17 +205,19 @@ function route() {
 // opened with no address (home-screen icon): go back to the last screen used
 if (!location.hash.replace(/^#\/?/, "")) {
   const last = store.get("last", "");
-  if (/^#\/(scores|rankings|favs)\b/.test(last)) history.replaceState(null, "", last);
+  if (/^#\/(scores|rankings|standings|favs)\b/.test(last)) history.replaceState(null, "", last);
 }
 const go = h => { if (location.hash !== h) location.hash = h; else render(); };
 window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
 
 /* ---------- Header ---------- */
 function drawSports(cur, view) {
-  const sportView = ["scores", "rankings", "game", "teams"].includes(view);
+  const sportView = ["scores", "rankings", "standings", "game", "team", "teams"].includes(view);
+  const table = view === "rankings" || view === "standings";
+  const dest = k => table && SPORTS[k].college ? "rankings" : table && HAS_STANDINGS(k) ? "standings" : "scores";
   $("sports").innerHTML = `<a class="chip ${view === "favs" ? "on" : ""}" href="#/favs" aria-label="Favorites">★</a>` +
     visibleSports().map(k =>
-      `<a class="chip ${sportView && k === cur ? "on" : ""}" href="#/${view === "rankings" && SPORTS[k].college ? "rankings" : "scores"}/${k}">${SPORTS[k].label}</a>`).join("") +
+      `<a class="chip ${sportView && k === cur ? "on" : ""}" href="#/${dest(k)}/${k}">${SPORTS[k].label}</a>`).join("") +
     `<a class="chip ${view === "settings" ? "on" : ""}" href="#/settings" aria-label="Settings">⚙</a>`;
 }
 
@@ -257,7 +266,7 @@ async function confMap(sp) {
    each match's week = the higher of the two teams' match counts so far + 1.
    A postponed match can land in the wrong week. */
 async function eplSeason() {
-  const cached = store.get("epl.season2", null);
+  const cached = store.get("epl.season3", null);
   if (cached && Date.now() - cached.t < 6 * 3600e3) return cached.rows;
   const now = new Date();
   const startYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
@@ -269,12 +278,13 @@ async function eplSeason() {
   evs.sort((a, b) => a.date.localeCompare(b.date));
   const count = {}, rows = [];
   for (const e of evs) {
-    const ids = e.competitions[0].competitors.map(c => c.team.id);
+    const cs = e.competitions[0].competitors;
+    const ids = ["home", "away"].map(h => (cs.find(c => c.homeAway === h) || {}).team?.id);
     const wk = Math.max(...ids.map(i => count[i] || 0)) + 1;
     ids.forEach(i => count[i] = (count[i] || 0) + 1);
     rows.push([e.id, wk, e.date, ...ids.map(String)]);
   }
-  if (rows.length) store.set("epl.season2", { t: Date.now(), rows });
+  if (rows.length) store.set("epl.season3", { t: Date.now(), rows });
   else throw new Error("no Premier League schedule");
   return rows;
 }
@@ -356,6 +366,7 @@ async function renderScores(r, quiet) {
     sub += `<select onchange="filt.conf['${sp}']=this.value;render(true)"><option value="">All conferences</option>${allConfs.map(c => `<option ${c === confSel ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
     sub += `<a class="tog" href="#/rankings/${sp}">Rankings</a>`;
   }
+  if (HAS_STANDINGS(sp)) sub += `<a class="tog" href="#/standings/${sp}">${sp === "epl" ? "Table" : "Standings"}</a>`;
   $("sub").innerHTML = sub;
 
   let shown = games;
@@ -424,8 +435,8 @@ async function renderRankings(r) {
   let html = `<h2>${esc(poll.name)} · ${esc(poll.occurrence?.displayValue || "")}</h2>
     <div class="scroll"><table><tr><th>#</th><th></th><th style="text-align:left">Team</th><th>Rec</th><th>Prev</th><th>Pts</th></tr>` +
     poll.ranks.map(t => `<tr><td>${t.current}</td><td>${trend(t.trend)}</td>
-      <td style="text-align:left"><span class="team">${img(logo(t.team))}<span class="nm">${esc(t.team.location || t.team.name)}</span>
-      ${isFav(sp, t.team.id) ? `<span class="star">★</span>` : ""}</span></td>
+      <td style="text-align:left"><a class="team" href="#/team/${sp}/${esc(t.team.id)}">${img(logo(t.team))}<span class="nm tl">${esc(t.team.location || t.team.name)}</span>
+      ${isFav(sp, t.team.id) ? `<span class="star">★</span>` : ""}</a></td>
       <td>${esc(t.recordSummary || "")}</td><td class="dim">${t.previous || "NR"}</td>
       <td class="dim">${t.points ? Math.round(t.points) : ""}${t.firstPlaceVotes ? ` (${t.firstPlaceVotes})` : ""}</td></tr>`).join("") + `</table></div>`;
   if (poll.others?.length) html += `<p class="note">Others receiving votes: ${poll.others.map(o => `${esc(o.team.location || o.team.name)} ${Math.round(o.points)}`).join(", ")}</p>`;
@@ -450,7 +461,7 @@ async function renderGame(r, quiet) {
   const showScore = st.state !== "pre";
   const side = x => {
     const rank = ranks.map.get(String(x.team?.id));
-    return `<div>${img(logo(x.team))}<div class="nm">${rank ? `<span class="rk">${rank}</span> ` : ""}${esc(x.team?.shortDisplayName || x.team?.displayName)}</div>
+    return `<div>${img(logo(x.team))}<a class="nm tl" href="#/team/${sp}/${esc(x.team?.id)}">${rank ? `<span class="rk">${rank}</span> ` : ""}${esc(x.team?.shortDisplayName || x.team?.displayName)}</a>
       <div class="rec">${esc(x.record?.[0]?.summary || x.record?.[0]?.displayValue || "")}</div>
       <button class="${isFav(sp, x.team?.id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(x.team?.id)}');render(true)" aria-label="Favorite">★</button></div>`;
   };
@@ -638,7 +649,7 @@ async function renderFavs(quiet) {
   const all = per.flatMap(p => p.nexts.map(n => ({ ...n, sp: p.sp, ranks: p.ranks })));
   const head = n => {
     const r = n.ranks.map.get(n.id);
-    return `<div class="team">${img(logo(n.team))}${r ? `<span class="rk">${r}</span>` : ""}<span class="nm"><b>${esc(n.team.shortDisplayName || n.team.displayName || n.team.name || "Team " + n.id)}</b></span>
+    return `<div class="team">${img(logo(n.team))}${r ? `<span class="rk">${r}</span>` : ""}<a class="nm tl" href="#/team/${n.sp}/${esc(n.id)}"><b>${esc(n.team.shortDisplayName || n.team.displayName || n.team.name || "Team " + n.id)}</b></a>
       <span class="rec">${esc(SPORTS[n.sp].label)}</span></div>`;
   };
   const withNext = all.filter(n => n.next).sort((a, b) => a.next.date.localeCompare(b.next.date));
@@ -729,15 +740,145 @@ function toggleSport(k) {
   store.set("hidden", [...h]); render();
 }
 
+/* ---------- Standings (pro leagues) ---------- */
+// columns: [header, stat name]; "Last Ten Games" etc. are ESPN's stat names
+const STAND_COLS = {
+  nfl: [["W", "wins"], ["L", "losses"], ["T", "ties"], ["PCT", "winPercent"], ["DIV", "divisionRecord"], ["PF", "pointsFor"], ["PA", "pointsAgainst"], ["DIFF", "pointDifferential"], ["STRK", "streak"]],
+  nba: [["W", "wins"], ["L", "losses"], ["PCT", "winPercent"], ["GB", "gamesBehind"], ["L10", "Last Ten Games"], ["STRK", "streak"], ["HOME", "Home"], ["AWAY", "Road"]],
+  nhl: [["GP", "gamesPlayed"], ["W", "wins"], ["L", "losses"], ["OTL", "otLosses"], ["PTS", "points"], ["GF", "pointsFor"], ["GA", "pointsAgainst"], ["DIFF", "pointDifferential"], ["L10", "Last Ten Games"], ["STRK", "streak"]],
+  epl: [["PTS", "points"], ["GP", "gamesPlayed"], ["W", "wins"], ["D", "ties"], ["L", "losses"], ["GD", "pointDifferential"], ["GF", "pointsFor"], ["GA", "pointsAgainst"]],
+};
+const HAS_STANDINGS = sp => !!STAND_COLS[sp];
+
+async function renderStandings(r) {
+  const { sp } = r, s = SPORTS[sp];
+  if (!HAS_STANDINGS(sp)) return go(`#/scores/${sp}`);
+  const split = sp !== "epl";
+  const lvl = split ? store.get("stand." + sp, sp === "nba" ? "conf" : "div") : "conf";
+  $("sub").innerHTML = `<a class="tog" href="#/scores/${sp}">‹ Scores</a>` + (split ? ["div", "conf"].map(k =>
+    `<button class="tog ${lvl === k ? "on" : ""}" onclick="store.set('stand.${sp}','${k}');render()">${k === "div" ? "Division" : "Conference"}</button>`).join("") : "");
+  $("main").innerHTML = `<div class="msg">Loading standings…</div>`;
+  let d;
+  try { d = await api.standings(sp, lvl === "div" ? "level=3" : ""); }
+  catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load standings (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
+  if (route().view !== "standings" || route().sp !== sp) return;
+
+  const tables = [];
+  const walk = g => {
+    const ents = g.standings?.entries || [];
+    if (ents.length) tables.push({ name: g.name, rows: ents.map(e => ({ team: e.team, note: e.note, st: Object.fromEntries((e.stats || []).map(x => [x.name, x])) })) });
+    for (const c of g.children || []) walk(c);
+  };
+  walk(d);
+  const num = (row, k) => { const v = row.st[k]?.value; return typeof v === "number" ? v : parseFloat(row.st[k]?.displayValue) || 0; };
+  const seed = row => num(row, "playoffSeed") || 99;
+  for (const t of tables) t.rows.sort(
+    sp === "epl" ? (a, b) => num(a, "rank") - num(b, "rank")
+    : sp === "nhl" ? (a, b) => num(b, "points") - num(a, "points") || num(a, "gamesPlayed") - num(b, "gamesPlayed") || seed(a) - seed(b)
+    : lvl === "conf" ? (a, b) => seed(a) - seed(b)
+    : (a, b) => num(b, "winPercent") - num(a, "winPercent") || seed(a) - seed(b));
+
+  let cols = STAND_COLS[sp];
+  if (sp === "nfl" && !tables.some(t => t.rows.some(r => num(r, "ties")))) cols = cols.filter(c => c[1] !== "ties");
+  const zones = new Map();
+  const val = (row, k) => {
+    let v = row.st[k]?.displayValue ?? "";
+    if (k === "Last Ten Games") v = v.replace(/, \d+ PTS$/, "");
+    return v;
+  };
+  let html = "";
+  for (const t of tables) {
+    html += `<h2>${esc(t.name.replace(/^\d{4}-\d{2} /, ""))}</h2><div class="scroll"><table><tr><th>${lvl === "conf" && sp !== "epl" ? "Seed · Team" : "Team"}</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
+      t.rows.map((row, i) => {
+        const fav = isFav(sp, row.team.id);
+        if (row.note?.description) zones.set(row.note.description, row.note.color);
+        const stripe = row.note?.color ? `box-shadow: inset 3px 0 0 ${esc(row.note.color)}` : "";
+        return `<tr class="${fav ? "favrow" : ""}"><td style="${stripe}"><span class="team"><span class="rk" style="min-width:16px;text-align:right">${lvl === "conf" && sp !== "epl" && num(row, "playoffSeed") ? num(row, "playoffSeed") : i + 1}</span>${img(logo(row.team))}<a class="nm tl" href="#/team/${sp}/${esc(row.team.id)}">${esc(row.team.shortDisplayName || row.team.abbreviation)}</a>${fav ? `<span class="star">★</span>` : ""}</span></td>
+          ${cols.map(c => `<td${c[1] === "points" ? ' style="font-weight:700"' : ""}>${esc(val(row, c[1]))}</td>`).join("")}</tr>`;
+      }).join("") + `</table></div>`;
+  }
+  if (zones.size) html += `<p class="note">${[...zones].map(([d, c]) => `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${esc(c)};margin-right:4px"></span>${esc(d)}`).join(" &nbsp; ")}</p>`;
+  $("main").innerHTML = html;
+}
+
+/* ---------- Team page: every game this season ---------- */
+async function renderTeam(r) {
+  const { sp, a: id } = r, s = SPORTS[sp];
+  $("sub").innerHTML = `<a class="tog" href="javascript:history.length>1?history.back():go('#/scores/${sp}')">‹ Back</a>`;
+  $("main").innerHTML = `<div class="msg">Loading schedule…</div>`;
+  let ds, ranks, extra = [];
+  try {
+    const reqs = [api.schedule(sp, id)];
+    if (s.mode === "week") reqs.push(api.schedule(sp, id, "seasontype=3").catch(() => null)); // bowls / playoffs
+    [ds, ranks] = await Promise.all([Promise.all(reqs), rankMap(sp)]);
+    if (sp === "epl") extra = await eplUpcoming(id, ds[0]?.events || []);
+  } catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load this team (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
+  if (route().view !== "team" || route().a !== id) return;
+
+  const team = ds[0]?.team || {};
+  const seen = new Set();
+  const evs = [...ds.flatMap(d => d?.events || []), ...extra].filter(e => !seen.has(e.id) && seen.add(e.id)).sort((a, b) => a.date.localeCompare(b.date));
+  const rank = ranks.map.get(id);
+  let html = `<div class="hdr" style="grid-template-columns:auto 1fr auto;text-align:left">${img(team.logo || logo(team))}
+    <div><div class="nm" style="font-size:18px">${rank ? `<span class="rk">${rank}</span> ` : ""}${esc(team.displayName || "Team")}</div>
+      <div class="dim">${esc([team.recordSummary, team.standingSummary].filter(Boolean).join(" · "))}</div></div>
+    <button class="${isFav(sp, id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(id)}');render()" aria-label="Favorite">★</button></div>`;
+  if (!evs.length) html += `<div class="msg">No games listed.</div>`;
+
+  const typeOf = e => e.seasonType?.name || "";
+  const multi = new Set(evs.map(typeOf)).size > 1;
+  if (!multi && evs.length) html += `<h2>${esc(team.seasonSummary || "Season")} · ${evs.length} games</h2>`;
+  let lastType = null;
+  const nextId = evs.find(e => state(e) !== "post")?.id;
+  for (const e of evs) {
+    if (multi && typeOf(e) !== lastType) { lastType = typeOf(e); html += `<h2>${esc(lastType || "Other")}</h2>`; }
+    const c = e.competitions?.[0] || {};
+    const me = (c.competitors || []).find(x => String(x.team?.id) === id) || {};
+    const opp = (c.competitors || []).find(x => String(x.team?.id) !== id) || {};
+    const st = (c.status || e.status)?.type || {};
+    const orank = ranks.map.get(String(opp.team?.id));
+    const at = c.neutralSite ? "vs" : me.homeAway === "away" ? "@" : "vs";
+    let right;
+    if (st.state === "post") {
+      const ms = scoreOf(me), os = scoreOf(opp);
+      const res = me.winner === true ? "W" : me.winner === false ? (ms === os ? "D" : "L") : (ms === os ? "D" : +ms > +os ? "W" : "L");
+      right = `<b class="${res === "W" ? "up" : res === "L" ? "down" : ""}">${res}</b> ${esc(ms)}–${esc(os)}${/OT|SO|AET|Pens/.test(st.shortDetail || "") ? ` <span class="dim">${esc(st.shortDetail.replace(/^Final\/?/, ""))}</span>` : ""}`;
+    } else if (st.state === "in") right = `<span style="color:var(--live);font-weight:600">${esc(st.shortDetail)} · ${esc(scoreOf(me))}–${esc(scoreOf(opp))}</span>`;
+    else if (/postponed|canceled|cancelled/i.test(st.description || "")) right = `<span class="dim">${esc(st.description)}</span>`;
+    else right = `<span class="dim">${c.timeValid === false || e.timeValid === false ? "TBD" : esc(fmtTime(e.date))}</span>`;
+    html += `<a class="sched ${e.id === nextId ? "nextg" : ""}" href="#/game/${sp}/${e.id}">
+      <span class="dim">${esc(new Date(e.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }))}</span>
+      <span class="team"><span class="dim" style="width:16px">${at}</span>${img(logo(opp.team))}${orank ? `<span class="rk">${orank}</span>` : ""}<span class="nm">${esc(opp.team?.shortDisplayName || opp.team?.displayName || "TBD")}</span></span>
+      <span class="r">${right}</span></a>`;
+  }
+  $("main").innerHTML = html;
+  const nx = document.querySelector(".sched.nextg");
+  if (nx) nx.scrollIntoView({ block: "center" });
+  scheduleRefresh(evs.some(e => state(e) === "in") ? 30000 : 0);
+}
+
+// EPL team schedules only list past results: add the rest of the season from the season list
+async function eplUpcoming(id, have) {
+  const [rows, td] = await Promise.all([eplSeason(), api.teams("epl")]);
+  const teams = new Map((td.sports?.[0]?.leagues?.[0]?.teams || []).map(t => [String(t.team.id), t.team]));
+  const got = new Set(have.map(e => e.id));
+  return rows.filter(r => (r[3] === id || r[4] === id) && !got.has(r[0])).map(r => ({
+    id: r[0], date: r[2], seasonType: have[0]?.seasonType, status: { type: { state: Date.parse(r[2]) < Date.now() - 3 * 3600e3 ? "post" : "pre" } },
+    competitions: [{ competitors: [{ homeAway: "home", team: teams.get(r[3]) || { id: r[3] } }, { homeAway: "away", team: teams.get(r[4]) || { id: r[4] } }] }],
+  })).filter(e => e.status.type.state !== "post"); // past matches missing from ESPN's list have no score here, so leave them out
+}
+
 /* ---------- Main ---------- */
 async function render(quiet) {
   const r = route();
   if (!["favs", "settings"].includes(r.view)) store.set("sport", r.sp);
-  if (["scores", "rankings", "favs"].includes(r.view)) store.set("last", location.hash || "#/scores/" + r.sp);
+  if (["scores", "rankings", "standings", "favs"].includes(r.view)) store.set("last", location.hash || "#/scores/" + r.sp);
   drawSports(r.sp, r.view);
   if (!quiet) clearTimeout(refreshTimer);
   if (r.view === "game" && r.a) return renderGame(r, quiet);
   if (r.view === "rankings") return renderRankings(r);
+  if (r.view === "standings") return renderStandings(r);
+  if (r.view === "team" && r.a) return renderTeam(r);
   if (r.view === "favs") return renderFavs(quiet);
   if (r.view === "teams") return renderTeams(r);
   if (r.view === "settings") return renderSettings();
