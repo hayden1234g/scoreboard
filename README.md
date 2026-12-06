@@ -1,0 +1,22 @@
+# Scoreboard
+
+A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend, no login.
+
+| Sport | Picker | Game page |
+|---|---|---|
+| College football | Week | Box score, drives |
+| NFL | Week | Box score, drives |
+| Men's and women's college basketball | Day | Box score, play-by-play |
+| NBA, NHL | Day | Box score |
+| Premier League | Matchweek | Match stats, timeline |
+
+- **College:** AP, Coaches and CFP ranks on every game. Ranked games are sorted first. Filters for Top 25 and conference, plus a full rankings page with movement, previous rank and points.
+- **Favorites:** tap ★ on a team in any game. Their games are pinned to the top, and favorites are saved on the device.
+- **Live:** scores refresh every 20 seconds while games are live, and stop while the app is in the background.
+- **Install:** in Chrome on Android, open the menu and choose *Add to home screen*. It opens full-screen like an app.
+
+## Data
+
+All data comes from ESPN's public site API (`site.api.espn.com`). ESPN doesn't document or support it, so it can change without notice. Every request is in the `api` block at the top of the script, so moving to another source means changing only that part.
+
+Premier League matchweeks are worked out from each team's match count, because ESPN doesn't give them. A postponed match can show up in the wrong week.
