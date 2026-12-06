@@ -135,6 +135,8 @@ svg.field .yd { fill: #fff; fill-opacity: .5; font: 3px var(--body); text-anchor
 .lc-meta .tos { color: var(--accent); letter-spacing: 1px; }
 .lc-drive { padding: 9px 12px; font-size: 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
 .live-card .play { grid-template-columns: 64px 1fr auto; }
+.gnote { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--star); margin-bottom: 4px; }
+.gnote .neu { color: var(--muted); }
 tr.favrow td { background: rgba(245,192,74,.08); }
 .scroll table tr.favrow td:first-child { background: #2a2a24; }
 </style>
@@ -418,6 +420,23 @@ function toGame(sp, e, ranks, confs) {
     best: Math.min(...teams.map(t => t.rank || 99)), other: Math.max(...teams.map(t => t.rank || 99)) };
 }
 
+/* The game's name from ESPN ("Rose Bowl Game - CFP Quarterfinal", "SEC Championship", "AFC Wild Card Playoffs",
+   "West Finals - Game 2"). Always shown in the postseason; in the regular season only when it names a title game,
+   tournament or round, so early-season events like "Lafayette Classic" or "NFL Berlin Game" stay off. */
+function gameLabel(note, postseason) {
+  note = String(note || "").trim();
+  if (!note) return "";
+  return postseason || /championship|tournament|bowl|playoff|final|cup|round/i.test(note) ? note : "";
+}
+
+// top line of a card / game header: the game's name, then "Neutral site · City, ST" when neither team is at home
+function topLine(label, neutral, venue) {
+  if (!label && !neutral) return "";
+  const a = venue?.address || {};
+  const where = [a.city, a.state || a.country].filter(Boolean).join(", ");
+  return `<div class="gnote">${label ? esc(label) : ""}${label && neutral ? " · " : ""}${neutral ? `<span class="neu">Neutral site${where ? " · " + esc(where) : ""}</span>` : ""}</div>`;
+}
+
 function card(sp, g, withSport) {
   const { c, st, teams } = g;
   const live = st.state === "in", done = st.state === "post";
@@ -432,7 +451,8 @@ function card(sp, g, withSport) {
   const tag = withSport ? `<b>${esc(SPORTS[sp].label)}</b> · ` : "";
   const left = tag + (live ? `<span class="live">${esc(st.shortDetail)}</span>` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`);
   const right = live && sit.downDistanceText ? esc(sit.downDistanceText) : esc((c.broadcasts || []).flatMap(b => b.names).join(", "));
-  return `<a class="game ${g.fav ? "fav" : ""}" href="#/game/${sp}/${g.e.id}">${row(teams[0], teams[1])}${row(teams[1], teams[0])}
+  const label = gameLabel(c.notes?.find(n => n.headline)?.headline, g.e.season?.type === 3);
+  return `<a class="game ${g.fav ? "fav" : ""}" href="#/game/${sp}/${g.e.id}">${topLine(label, c.neutralSite, c.venue)}${row(teams[0], teams[1])}${row(teams[1], teams[0])}
     <div class="st"><span>${left}</span><span class="r">${right}</span></div></a>`;
 }
 
@@ -482,7 +502,8 @@ async function renderGame(r, quiet) {
       <div class="rec">${esc(x.record?.[0]?.summary || x.record?.[0]?.displayValue || "")}</div>
       <button class="${isFav(sp, x.team?.id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(x.team?.id)}');render(true)" aria-label="Favorite">★</button></div>`;
   };
-  let html = `<div class="hdr">${side(cs[0])}<div>
+  const label = gameLabel(d.header?.gameNote || comp.notes?.find(n => n.headline)?.headline, d.header?.season?.type === 3);
+  let html = `<div class="hdr">${topLine(label, comp.neutralSite, d.gameInfo?.venue)}${side(cs[0])}<div>
       ${showScore ? `<div class="big">${esc(cs[0].score)}–${esc(cs[1].score)}</div>` : ""}
       <div class="${st.state === "in" ? "st" : "dim"}" style="border:0;justify-content:center"><span class="${st.state === "in" ? "live" : ""}">${esc(st.state === "pre" ? fmtDate(comp.date) + " · " + fmtTime(comp.date) : st.detail)}</span></div>
     </div>${side(cs[1])}</div>`;
