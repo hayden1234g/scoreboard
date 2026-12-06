@@ -11,7 +11,8 @@ A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend
 | Premier League | Matchweek | Match stats, timeline |
 
 - **College:** AP, Coaches and CFP ranks on every game. Ranked games are sorted first. Filters for Top 25 and conference, plus a full rankings page with movement, previous rank and points.
-- **Favorites:** tap ★ on a team in any game. Their games are pinned to the top, and favorites are saved on the device.
+- **Favorites:** the ★ tab shows your teams' games today across every sport, then each team's next game, sorted by date. Star teams from a game page, or in bulk from Settings (⚙): a searchable team picker per sport, with star-all and clear buttons for each college conference. Favorites are saved on the device and pinned to the top of every scoreboard.
+- **Settings (⚙):** reorder the sports along the top, or hide the ones you don't follow.
 - **Live:** scores refresh every 20 seconds while games are live, and stop while the app is in the background.
 - **Install:** in Chrome on Android, open the menu and choose *Add to home screen*. It opens full-screen like an app.
 

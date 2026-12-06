@@ -96,6 +96,23 @@ details.drive .play { grid-template-columns: 88px 1fr; background: var(--surface
 .stat2 span:nth-child(2) { color: var(--muted); font-size: 12px; text-align: center; }
 .stat2 span:last-child { text-align: right; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.grow { flex: 1; min-width: 0; }
+.tog.sm { padding: 4px 9px; font-size: 13px; }
+.tog:disabled { opacity: .3; }
+input[type=search] { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: var(--fg); font: inherit; }
+.nx { display: grid; gap: 3px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.nx:last-child { border-bottom: 0; }
+.nx .team { font-size: 14px; }
+.trow { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; text-align: left; cursor: pointer; }
+.trow:last-child { border-bottom: 0; }
+.trow img { width: 24px; height: 24px; object-fit: contain; }
+.st2 { color: var(--line); font-size: 18px; }
+.st2.on { color: var(--star); }
+.ghead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ghead .tog { text-transform: none; letter-spacing: 0; }
+.srow { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.srow:last-child { border-bottom: 0; }
+.srow.off .grow { opacity: .45; }
 </style>
 </head>
 <body>
@@ -119,11 +136,7 @@ const SPORTS = {
   nhl:  { label: "NHL",  name: "NHL",                    path: "hockey/nhl",                                           mode: "day",   pbp: null },
   epl:  { label: "EPL",  name: "Premier League",         path: "soccer/eng.1",                                         mode: "matchweek", pbp: "soccer" },
 };
-// ESPN's college football "groups" list gives divisions, not conferences, so FBS conference ids are named here
-// (checked against each conference's member teams).
-const CFB_CONFS = { 1: "ACC", 4: "Big 12", 5: "Big Ten", 8: "SEC", 9: "Pac-12", 12: "Conference USA", 15: "MAC",
-  17: "Mountain West", 18: "FBS Independents", 37: "Sun Belt", 151: "American" };
-const ORDER = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "epl"];
+const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "epl"];
 
 const memo = new Map(); // url -> {t, p}
 async function getJSON(url, maxAgeMs = 15000) {
@@ -142,7 +155,10 @@ const api = {
     return getJSON(`${ESPN}/${s.path}/scoreboard?${params}`);
   },
   rankings: sp => getJSON(`${ESPN}/${SPORTS[sp].path}/rankings`, 30 * 60e3),
-  groups: sp => getJSON(`${ESPN}/${SPORTS[sp].path}/groups`, 24 * 3600e3),
+  // conferences and their teams (college); the standings feed lives under /apis/v2, not /apis/site/v2
+  standings: sp => getJSON(`https://site.api.espn.com/apis/v2/sports/${SPORTS[sp].path}/standings`, 12 * 3600e3),
+  teams: sp => getJSON(`${ESPN}/${SPORTS[sp].path}/teams?limit=1000`, 24 * 3600e3),
+  schedule: (sp, id, q = "") => getJSON(`${ESPN}/${SPORTS[sp].path}/teams/${id}/schedule${q ? "?" + q : ""}`, 20 * 60e3),
   summary: (sp, id) => getJSON(`${ESPN}/${SPORTS[sp].path}/summary?event=${id}`, 10000),
 };
 
@@ -156,6 +172,13 @@ const store = {
 const favs = new Set(store.get("favs", []));
 const isFav = (sp, id) => favs.has(sp + ":" + id);
 function toggleFav(sp, id) { const k = sp + ":" + id; favs.has(k) ? favs.delete(k) : favs.add(k); store.set("favs", [...favs]); }
+function sportOrder() {
+  const saved = store.get("order", []).filter(k => SPORTS[k]);
+  return [...saved, ...ALL.filter(k => !saved.includes(k))];
+}
+const hidden = () => new Set(store.get("hidden", []));
+const visibleSports = () => sportOrder().filter(k => !hidden().has(k));
+const favsIn = sp => [...favs].filter(k => k.startsWith(sp + ":")).map(k => k.slice(sp.length + 1));
 const ymd = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 const fromYmd = s => new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
 const fmtDay = d => d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -164,19 +187,29 @@ const fmtDate = iso => new Date(iso).toLocaleDateString(undefined, { weekday: "s
 const logo = t => t?.logo || t?.logos?.[0]?.href || "";
 const img = src => src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<img alt="">`;
 
-/* ---------- Routing: #/scores/cfb[/key]  #/rankings/cfb  #/game/cfb/ID ---------- */
+/* ---------- Routing: #/scores/cfb[/key]  #/rankings/cfb  #/game/cfb/ID  #/favs  #/teams/cfb  #/settings ---------- */
+const VIEWS = ["scores", "rankings", "game", "favs", "teams", "settings"];
 function route() {
-  const [view = "scores", sp, a] = location.hash.replace(/^#\/?/, "").split("/");
-  const sport = SPORTS[sp] ? sp : store.get("sport", "cfb");
-  return { view, sp: sport, a };
+  let [view, sp, a] = location.hash.replace(/^#\/?/, "").split("/");
+  if (!VIEWS.includes(view)) view = "scores";
+  const fallback = SPORTS[store.get("sport")] ? store.get("sport") : visibleSports()[0] || "cfb";
+  return { view, sp: SPORTS[sp] ? sp : fallback, a };
+}
+// opened with no address (home-screen icon): go back to the last screen used
+if (!location.hash.replace(/^#\/?/, "")) {
+  const last = store.get("last", "");
+  if (/^#\/(scores|rankings|favs)\b/.test(last)) history.replaceState(null, "", last);
 }
 const go = h => { if (location.hash !== h) location.hash = h; else render(); };
 window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
 
 /* ---------- Header ---------- */
 function drawSports(cur, view) {
-  $("sports").innerHTML = ORDER.map(k =>
-    `<a class="chip ${k === cur ? "on" : ""}" href="#/${view === "rankings" && SPORTS[k].college ? "rankings" : "scores"}/${k}">${SPORTS[k].label}</a>`).join("");
+  const sportView = ["scores", "rankings", "game", "teams"].includes(view);
+  $("sports").innerHTML = `<a class="chip ${view === "favs" ? "on" : ""}" href="#/favs" aria-label="Favorites">★</a>` +
+    visibleSports().map(k =>
+      `<a class="chip ${sportView && k === cur ? "on" : ""}" href="#/${view === "rankings" && SPORTS[k].college ? "rankings" : "scores"}/${k}">${SPORTS[k].label}</a>`).join("") +
+    `<a class="chip ${view === "settings" ? "on" : ""}" href="#/settings" aria-label="Settings">⚙</a>`;
 }
 
 /* ---------- Rankings (college) ---------- */
@@ -192,17 +225,30 @@ async function rankMap(sp) {
 }
 
 /* ---------- Conferences (college) ---------- */
+const CONF_SHORT = { "Southeastern": "SEC", "Atlantic Coast": "ACC", "Mid-American": "MAC", "Coastal Athletic Association": "CAA",
+  "Mid-Eastern Athletic": "MEAC", "Southwestern Athletic": "SWAC", "Western Athletic": "WAC", "Conference USA": "Conference USA" };
+const confName = n => { const b = String(n || "").replace(/ Conference$/, "").replace(/ - (East|West|North|South)$/, ""); return CONF_SHORT[b] || b; };
+// [{name, ids:[teamId]}] from ESPN's standings (sub-divisions like "Sun Belt - East" folded into their conference)
+async function confList(sp) {
+  if (!SPORTS[sp].college) return [];
+  const byName = new Map();
+  try {
+    const walk = g => {
+      const ents = g.standings?.entries || [];
+      if (ents.length) {
+        const n = confName(g.name);
+        if (!byName.has(n)) byName.set(n, []);
+        for (const e of ents) if (e.team?.id) byName.get(n).push(String(e.team.id));
+      }
+      for (const c of g.children || []) walk(c);
+    };
+    walk(await api.standings(sp));
+  } catch {}
+  return [...byName].map(([name, ids]) => ({ name, ids: [...new Set(ids)] })).sort((a, b) => a.name.localeCompare(b.name));
+}
 async function confMap(sp) {
   const map = new Map();
-  if (!SPORTS[sp].college || sp === "cfb") return map;
-  try {
-    const d = await api.groups(sp);
-    const walk = (g, top) => {
-      if (g.teams) for (const t of g.teams) map.set(String(t.id), g.name.replace(/ Conference$/, ""));
-      for (const c of g.children || []) walk(c, top);
-    };
-    for (const g of d.groups || []) walk(g);
-  } catch {}
+  for (const c of await confList(sp)) for (const id of c.ids) map.set(id, c.name);
   return map;
 }
 
@@ -211,7 +257,7 @@ async function confMap(sp) {
    each match's week = the higher of the two teams' match counts so far + 1.
    A postponed match can land in the wrong week. */
 async function eplSeason() {
-  const cached = store.get("epl.season", null);
+  const cached = store.get("epl.season2", null);
   if (cached && Date.now() - cached.t < 6 * 3600e3) return cached.rows;
   const now = new Date();
   const startYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
@@ -226,9 +272,9 @@ async function eplSeason() {
     const ids = e.competitions[0].competitors.map(c => c.team.id);
     const wk = Math.max(...ids.map(i => count[i] || 0)) + 1;
     ids.forEach(i => count[i] = (count[i] || 0) + 1);
-    rows.push([e.id, wk, e.date]);
+    rows.push([e.id, wk, e.date, ...ids.map(String)]);
   }
-  if (rows.length) store.set("epl.season", { t: Date.now(), rows });
+  if (rows.length) store.set("epl.season2", { t: Date.now(), rows });
   else throw new Error("no Premier League schedule");
   return rows;
 }
@@ -296,19 +342,7 @@ async function renderScores(r, quiet) {
   catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load scores (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
   if (route().view !== "scores" || route().sp !== sp) return;
 
-  const rk = t => ranks.map.get(String(t.id)) || (s.college ? (t.curatedRank?.current && t.curatedRank.current <= 25 ? t.curatedRank.current : 0) : 0);
-  const games = data.events.map(e => {
-    const c = e.competitions[0];
-    const teams = ["away", "home"].map(h => c.competitors.find(x => x.homeAway === h) || {}).map(x => ({
-      id: String(x.team?.id), name: x.team?.shortDisplayName || x.team?.displayName, logo: logo(x.team),
-      score: x.score, rank: ranks.map.get(String(x.team?.id)) || 0, rec: x.records?.[0]?.summary || "",
-      winner: x.winner, conf: confs.get(String(x.team?.id)) || (sp === "cfb" ? CFB_CONFS[x.team?.conferenceId] : "")
-        || (c.conferenceCompetition && c.groups?.shortName) || "",
-    }));
-    const st = c.status?.type || e.status?.type || {};
-    return { e, c, teams, st, fav: teams.some(t => isFav(sp, t.id)),
-      best: Math.min(...teams.map(t => t.rank || 99)), other: Math.max(...teams.map(t => t.rank || 99)) };
-  });
+  const games = data.events.map(e => toGame(sp, e, ranks, confs));
 
   // sub-header: date/week nav + filters
   const allConfs = [...new Set(games.flatMap(g => g.teams.map(t => t.conf)).filter(Boolean))].sort();
@@ -344,7 +378,19 @@ async function renderScores(r, quiet) {
   scheduleRefresh(games.some(g => g.st.state === "in") ? 20000 : (games.some(g => g.st.state === "pre") ? 120000 : 0));
 }
 
-function card(sp, g) {
+function toGame(sp, e, ranks, confs) {
+  const c = e.competitions[0];
+  const teams = ["away", "home"].map(h => c.competitors.find(x => x.homeAway === h) || {}).map(x => ({
+    id: String(x.team?.id), name: x.team?.shortDisplayName || x.team?.displayName, logo: logo(x.team),
+    score: x.score, rank: ranks.map.get(String(x.team?.id)) || 0, rec: x.records?.[0]?.summary || "",
+    winner: x.winner, conf: confs.get(String(x.team?.id)) || (c.conferenceCompetition && c.groups?.shortName) || "",
+  }));
+  const st = c.status?.type || e.status?.type || {};
+  return { e, c, teams, st, fav: teams.some(t => isFav(sp, t.id)),
+    best: Math.min(...teams.map(t => t.rank || 99)), other: Math.max(...teams.map(t => t.rank || 99)) };
+}
+
+function card(sp, g, withSport) {
   const { c, st, teams } = g;
   const live = st.state === "in", done = st.state === "post";
   const sit = c.situation || {};
@@ -355,7 +401,8 @@ function card(sp, g) {
       ${live && sit.possession === t.id ? `<span class="poss">●</span>` : ""}<span class="rec">${esc(t.rec)}</span></div>
       <div class="sc ${lose ? "lose" : ""}">${st.state === "pre" ? "" : esc(t.score)}</div>`;
   };
-  const left = live ? `<span class="live">${esc(st.shortDetail)}</span>` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`;
+  const tag = withSport ? `<b>${esc(SPORTS[sp].label)}</b> · ` : "";
+  const left = tag + (live ? `<span class="live">${esc(st.shortDetail)}</span>` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`);
   const right = live && sit.downDistanceText ? esc(sit.downDistanceText) : esc((c.broadcasts || []).flatMap(b => b.names).join(", "));
   return `<a class="game ${g.fav ? "fav" : ""}" href="#/game/${sp}/${g.e.id}">${row(teams[0], teams[1])}${row(teams[1], teams[0])}
     <div class="st"><span>${left}</span><span class="r">${right}</span></div></a>`;
@@ -516,14 +563,184 @@ function pbpHTML(sp, d, cs) {
   }).join("") + `</div>`;
 }
 
+/* ---------- Favorites tab: today's games, then each team's next game ---------- */
+const state = e => (e.competitions?.[0]?.status || e.status)?.type?.state || "pre";
+const scoreOf = x => x?.score?.displayValue ?? x?.score ?? "";
+
+async function teamNext(sp, id) {
+  const now = Date.now();
+  if (sp === "epl") {
+    // ESPN's EPL team schedule only lists past results, so the next match comes from the season list
+    const [rows, td] = await Promise.all([eplSeason(), api.teams(sp)]);
+    const team = td.sports?.[0]?.leagues?.[0]?.teams?.map(t => t.team).find(t => String(t.id) === id) || {};
+    const mine = rows.filter(r => r[3] === id || r[4] === id);
+    const pick = async r => r && (await api.scoreboard(sp, { dates: ymd(new Date(r[2])) })).events?.find(e => e.id === r[0]);
+    const nextRow = mine.find(r => Date.parse(r[2]) > now - 3 * 3600e3);
+    const lastRow = [...mine].reverse().find(r => Date.parse(r[2]) < now - 3 * 3600e3);
+    const [next, last] = await Promise.all([pick(nextRow).catch(() => null), pick(lastRow).catch(() => null)]);
+    return { team, next: next && state(next) !== "post" ? next : null, last: next && state(next) === "post" ? next : last };
+  }
+  const reqs = [api.schedule(sp, id)];
+  // football team schedules cover the regular season only; bowls / playoffs are a separate season type
+  if (SPORTS[sp].mode === "week") reqs.push(api.schedule(sp, id, "seasontype=3").catch(() => null));
+  const ds = await Promise.all(reqs);
+  const evs = ds.flatMap(d => d?.events || []).sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    team: ds[0]?.team || {},
+    next: evs.find(e => state(e) !== "post" && Date.parse(e.date) > now - 8 * 3600e3) || null,
+    last: [...evs].reverse().find(e => state(e) === "post") || null,
+  };
+}
+
+function nextLine(sp, id, e, ranks, isNext) {
+  const c = e.competitions[0];
+  const me = c.competitors.find(x => String(x.team?.id) === id) || {};
+  const opp = c.competitors.find(x => String(x.team?.id) !== id) || {};
+  const r = ranks.map.get(String(opp.team?.id));
+  const vs = `${me.homeAway === "away" ? "@" : "vs"} ${r ? `<span class="rk">${r}</span> ` : ""}${esc(opp.team?.shortDisplayName || opp.team?.displayName || opp.team?.abbreviation || "TBD")}`;
+  if (!isNext) {
+    const res = me.winner === true ? "W" : me.winner === false ? (scoreOf(me) === scoreOf(opp) ? "D" : "L") : "";
+    return `<a href="#/game/${sp}/${e.id}" class="dim">Last: <b>${res}</b> ${esc(scoreOf(me))}–${esc(scoreOf(opp))} ${vs}</a>`;
+  }
+  const st = (c.status || e.status)?.type || {};
+  const when = st.state === "in" ? `<span class="live" style="color:var(--live);font-weight:600">${esc(st.shortDetail)} · ${esc(scoreOf(me))}–${esc(scoreOf(opp))}</span>`
+    : (c.timeValid === false || e.timeValid === false) ? esc(fmtDate(e.date)) : `${esc(fmtDate(e.date))} · ${esc(fmtTime(e.date))}`;
+  const tv = (c.broadcasts || []).map(b => b.media?.shortName || b.names?.join(", ")).filter(Boolean).join(", ");
+  return `<a href="#/game/${sp}/${e.id}">Next: ${vs} · ${when}${tv ? ` <span class="dim">· ${esc(tv)}</span>` : ""}</a>`;
+}
+
+async function renderFavs(quiet) {
+  $("sub").innerHTML = `<a class="tog" href="#/settings">Manage favorites</a>`;
+  const sports = sportOrder().filter(sp => favsIn(sp).length);
+  if (!sports.length) {
+    $("main").innerHTML = `<div class="msg">No favorites yet.<br><br>Star teams from any game page, or pick them in bulk:<br><br>` +
+      visibleSports().map(sp => `<a class="tog" style="display:inline-block;margin:3px" href="#/teams/${sp}">${SPORTS[sp].label}</a>`).join("") + `</div>`;
+    return;
+  }
+  if (!quiet) $("main").innerHTML = `<div class="msg">Loading favorites…</div>`;
+  const today = ymd(new Date());
+  const per = await Promise.all(sports.map(async sp => {
+    const ranks = await rankMap(sp);
+    const [games, nexts] = await Promise.all([
+      loadScores(sp, "").then(d => d.events.map(e => toGame(sp, e, ranks, new Map()))).catch(() => []),
+      Promise.all(favsIn(sp).map(id => teamNext(sp, id).then(x => ({ id, ...x })).catch(() => ({ id, team: {}, next: null, last: null })))),
+    ]);
+    return { sp, ranks, games: games.filter(g => g.fav && (g.st.state === "in" || ymd(new Date(g.e.date)) === today)), nexts };
+  }));
+  if (route().view !== "favs") return;
+
+  const order = { in: 0, pre: 1, post: 2 };
+  const todays = per.flatMap(p => p.games.map(g => ({ sp: p.sp, g })))
+    .sort((a, b) => (order[a.g.st.state] ?? 1) - (order[b.g.st.state] ?? 1) || a.g.e.date.localeCompare(b.g.e.date));
+  let html = `<h2>Today · ${todays.length}</h2>` + (todays.length ? todays.map(x => card(x.sp, x.g, true)).join("") : `<div class="msg" style="padding:8px 0">None of your teams play today.</div>`);
+
+  // every favorite team across sports: soonest next game first; teams with nothing scheduled go in a short list below
+  const all = per.flatMap(p => p.nexts.map(n => ({ ...n, sp: p.sp, ranks: p.ranks })));
+  const head = n => {
+    const r = n.ranks.map.get(n.id);
+    return `<div class="team">${img(logo(n.team))}${r ? `<span class="rk">${r}</span>` : ""}<span class="nm"><b>${esc(n.team.shortDisplayName || n.team.displayName || n.team.name || "Team " + n.id)}</b></span>
+      <span class="rec">${esc(SPORTS[n.sp].label)}</span></div>`;
+  };
+  const withNext = all.filter(n => n.next).sort((a, b) => a.next.date.localeCompare(b.next.date));
+  const without = all.filter(n => !n.next);
+  if (withNext.length) html += `<h2>Next up</h2><div class="card">` + withNext.map(n => `<div class="nx">${head(n)}
+      <div>${nextLine(n.sp, n.id, n.next, n.ranks, true)}</div>${n.last ? `<div>${nextLine(n.sp, n.id, n.last, n.ranks, false)}</div>` : ""}</div>`).join("") + `</div>`;
+  if (without.length) html += `<h2>No game scheduled · ${without.length}</h2><div class="card">` + without.map(n => `<div class="nx">${head(n)}
+      ${n.last ? `<div>${nextLine(n.sp, n.id, n.last, n.ranks, false)}</div>` : ""}</div>`).join("") + `</div>`;
+  $("main").innerHTML = html;
+  scheduleRefresh(todays.some(x => x.g.st.state === "in") ? 20000 : 300000);
+}
+
+/* ---------- Team picker: star teams in bulk ---------- */
+async function renderTeams(r) {
+  const { sp } = r, s = SPORTS[sp];
+  $("sub").innerHTML = `<a class="tog" href="#/settings">‹ Settings</a>
+    <input id="tsearch" type="search" placeholder="Search ${esc(s.label)} teams" autocomplete="off">`;
+  $("main").innerHTML = `<div class="msg">Loading teams…</div>`;
+  let teams, confs;
+  try {
+    const [td, cl] = await Promise.all([api.teams(sp), confList(sp)]);
+    teams = new Map((td.sports?.[0]?.leagues?.[0]?.teams || []).map(t => [String(t.team.id), t.team]));
+    confs = cl;
+  } catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load teams (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
+  if (route().view !== "teams" || route().sp !== sp) return;
+
+  const nm = t => t.displayName || t.location || t.name;
+  const row = (id, t) => `<button class="trow" data-id="${esc(id)}" data-q="${esc((nm(t) + " " + (t.abbreviation || "")).toLowerCase())}">
+      ${img(logo(t))}<span class="grow">${esc(nm(t))}</span><span class="st2 ${isFav(sp, id) ? "on" : ""}">★</span></button>`;
+  // college: grouped by conference (only Division I / FBS conferences; that's what the scoreboards show)
+  const groups = s.college && confs.length
+    ? confs.map(c => ({ name: c.name, ids: c.ids.filter(id => teams.has(id)).sort((a, b) => nm(teams.get(a)).localeCompare(nm(teams.get(b)))) }))
+    : [{ name: "", ids: [...teams.keys()].sort((a, b) => nm(teams.get(a)).localeCompare(nm(teams.get(b)))) }];
+  $("main").innerHTML = `<p class="note">Tap a team to star it. ${s.college ? "The buttons by each conference star or clear the whole conference." : ""}</p>` +
+    groups.filter(g => g.ids.length).map(g => `<section class="tgroup" data-ids="${g.ids.join(",")}">
+      ${g.name ? `<h2 class="ghead"><span>${esc(g.name)} <span class="cnt"></span></span>
+        <span><button class="tog sm" data-all="1">★ All</button> <button class="tog sm" data-all="0">Clear</button></span></h2>` : ""}
+      <div class="card">${g.ids.map(id => row(id, teams.get(id))).join("")}</div></section>`).join("");
+
+  const counts = () => document.querySelectorAll(".tgroup").forEach(sec => {
+    const ids = sec.dataset.ids.split(","), n = ids.filter(id => isFav(sp, id)).length;
+    const c = sec.querySelector(".cnt"); if (c) c.textContent = n ? `· ${n} ★` : "";
+  });
+  const setFav = (id, on) => { const k = sp + ":" + id; on ? favs.add(k) : favs.delete(k); };
+  const paint = () => document.querySelectorAll(".trow").forEach(b => b.querySelector(".st2").classList.toggle("on", isFav(sp, b.dataset.id)));
+  $("main").onclick = ev => {
+    const b = ev.target.closest(".trow, [data-all]");
+    if (!b) return;
+    if (b.dataset.all) {
+      const sec = b.closest(".tgroup");
+      sec.dataset.ids.split(",").forEach(id => setFav(id, b.dataset.all === "1"));
+    } else setFav(b.dataset.id, !isFav(sp, b.dataset.id));
+    store.set("favs", [...favs]); paint(); counts();
+  };
+  $("tsearch").oninput = ev => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll(".trow").forEach(b => b.style.display = !q || b.dataset.q.includes(q) ? "" : "none");
+    document.querySelectorAll(".tgroup").forEach(sec => sec.style.display = [...sec.querySelectorAll(".trow")].some(b => b.style.display !== "none") ? "" : "none");
+  };
+  counts();
+}
+
+/* ---------- Settings: sport order, hidden sports, favorites per sport ---------- */
+function renderSettings() {
+  $("sub").innerHTML = "";
+  const order = sportOrder(), hid = hidden();
+  let html = `<h2>Sports · order and visibility</h2><div class="card">` + order.map((k, i) => `<div class="srow ${hid.has(k) ? "off" : ""}">
+      <span class="grow"><b>${esc(SPORTS[k].label)}</b>${SPORTS[k].name !== SPORTS[k].label ? ` <span class="dim">${esc(SPORTS[k].name)}</span>` : ""}</span>
+      <button class="tog sm" ${i ? "" : "disabled"} onclick="moveSport('${k}',-1)" aria-label="Move up">▲</button>
+      <button class="tog sm" ${i < order.length - 1 ? "" : "disabled"} onclick="moveSport('${k}',1)" aria-label="Move down">▼</button>
+      <button class="tog sm ${hid.has(k) ? "" : "on"}" onclick="toggleSport('${k}')">${hid.has(k) ? "Hidden" : "Shown"}</button></div>`).join("") + `</div>`;
+  html += `<h2>Favorites</h2><div class="card">` + order.map(k => {
+    const n = favsIn(k).length;
+    return `<a class="srow" href="#/teams/${k}"><span class="grow"><b>${esc(SPORTS[k].label)}</b> <span class="dim">${n ? n + " team" + (n > 1 ? "s" : "") : "none"}</span></span><span class="dim">Pick teams ›</span></a>`;
+  }).join("") + `</div>`;
+  $("main").innerHTML = html;
+}
+function moveSport(k, d) {
+  const o = sportOrder(), i = o.indexOf(k), j = i + d;
+  if (j < 0 || j >= o.length) return;
+  [o[i], o[j]] = [o[j], o[i]];
+  store.set("order", o); render();
+}
+function toggleSport(k) {
+  const h = hidden();
+  h.has(k) ? h.delete(k) : h.add(k);
+  if (h.size >= ALL.length) return; // keep at least one sport
+  store.set("hidden", [...h]); render();
+}
+
 /* ---------- Main ---------- */
 async function render(quiet) {
   const r = route();
-  store.set("sport", r.sp);
+  if (!["favs", "settings"].includes(r.view)) store.set("sport", r.sp);
+  if (["scores", "rankings", "favs"].includes(r.view)) store.set("last", location.hash || "#/scores/" + r.sp);
   drawSports(r.sp, r.view);
   if (!quiet) clearTimeout(refreshTimer);
   if (r.view === "game" && r.a) return renderGame(r, quiet);
   if (r.view === "rankings") return renderRankings(r);
+  if (r.view === "favs") return renderFavs(quiet);
+  if (r.view === "teams") return renderTeams(r);
+  if (r.view === "settings") return renderSettings();
   return renderScores(r, quiet);
 }
 render();
