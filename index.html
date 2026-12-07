@@ -148,6 +148,8 @@ svg.field .yd { fill: #fff; fill-opacity: .5; font: 3px var(--body); text-anchor
 .pt .dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #111; }
 .pc.b { background: var(--good); } .pc.s { background: var(--live); } .pc.x { background: #5aa9ff; }
+.onf { color: var(--good); font-size: 9px; margin-right: 5px; vertical-align: 2px; }
+tr.bench td { text-align: left; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding-top: 8px; background: var(--surface-2); }
 tr.favrow td { background: rgba(245,192,74,.08); }
 .scroll table tr.favrow td:first-child { background: #2a2a24; }
 </style>
@@ -639,15 +641,22 @@ function boxHTML(sp, d, cs, state) {
     const p = (bs.players || []).find(x => String(x.team?.id) === String(team.team?.id));
     if (!p) continue;
     for (const g of p.statistics || []) {
-      const ath = (g.athletes || []).filter(a => a.stats?.length);
+      let ath = (g.athletes || []).filter(a => a.stats?.length);
+      // basketball: starters on top with a "Bench" divider under them; while live, a green dot and bold name for
+      // the five on the floor (ESPN's "active" flag; after the final it only means who was out there at the buzzer)
+      const hoops = SPORTS[sp].path.startsWith("basketball/");
+      const onFloor = hoops && state === "in";
+      if (hoops) ath = [...ath.filter(a => a.starter), ...ath.filter(a => !a.starter)];
+      const benchAt = hoops && ath.some(a => a.starter) ? ath.findIndex(a => !a.starter) : -1;
       if (!ath.length || !g.labels?.length) continue;
       // the picker above already names the team, so "Detroit Passing" becomes "Passing"
       let title = g.text || g.name || g.type || "";
       const loc = team.team?.location || "";
       if (loc && title.startsWith(loc + " ")) title = title.slice(loc.length + 1);
-      html += `<h2>${title ? esc(title.replace(/^./, c => c.toUpperCase())) : "Players"}</h2>
+      html += `<h2>${title ? esc(title.replace(/^./, c => c.toUpperCase())) : "Players"}${onFloor ? ` · <span class="onf">●</span>on the floor` : ""}</h2>
         <div class="scroll"><table><tr><th>Player</th>${g.labels.map(l => `<th>${esc(l)}</th>`).join("")}</tr>` +
-        ath.map(a => `<tr${a.didNotPlay ? ' class="dim"' : ""}><td>${esc(a.athlete?.shortName || a.athlete?.displayName)}${a.starter ? "" : ""}</td>${a.stats.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") +
+        ath.map((a, i) => (i === benchAt ? `<tr class="bench"><td colspan="${g.labels.length + 1}">Bench</td></tr>` : "") +
+          `<tr${a.didNotPlay ? ' class="dim"' : ""}><td>${onFloor && a.active ? `<span class="onf" title="On the floor">●</span><b>` : ""}${esc(a.athlete?.shortName || a.athlete?.displayName)}${onFloor && a.active ? "</b>" : ""}</td>${a.stats.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") +
         (g.totals?.length ? `<tr><td><b>Team</b></td>${g.totals.map(v => `<td><b>${esc(v)}</b></td>`).join("")}</tr>` : "") + `</table></div>`;
     }
   }
