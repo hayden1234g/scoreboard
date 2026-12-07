@@ -9,6 +9,7 @@ A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend
 | Men's and women's college basketball | Day | Box score, play-by-play |
 | NBA, NHL | Day | Box score |
 | MLB | Day | Box score (R H E), pitch by pitch |
+| College baseball and softball | Day | Box score (R H E), pitch by pitch, where ESPN has them (about 1 in 8 regular-season games; all postseason games) |
 | Premier League | Matchweek | Match stats, timeline |
 
 - **College:** AP, Coaches and CFP ranks on every game. Ranked games are sorted first. Filters for Top 25 and conference, plus a full rankings page with movement, previous rank and points.
@@ -25,3 +26,5 @@ A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend
 All data comes from ESPN's public site API (`site.api.espn.com`). ESPN doesn't document or support it, so it can change without notice. Every request is in the `api` block at the top of the script, so moving to another source means changing only that part.
 
 Premier League matchweeks are worked out from each team's match count, because ESPN doesn't give them. A postponed match can show up in the wrong week.
+
+College baseball and softball: ESPN files softball under baseball (`baseball/college-softball`). Ranks come from the rank ESPN puts on each game. There's no conference filter, because ESPN groups these teams only as Division I. For college games ESPN sends the pitches only inside the play text, e.g. "struck out looking (1-2 KSBFK)": B ball, K called strike, S swinging strike, F foul.

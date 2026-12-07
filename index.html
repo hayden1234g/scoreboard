@@ -174,9 +174,12 @@ const SPORTS = {
   nba:  { label: "NBA",  name: "NBA",                    path: "basketball/nba",                                       mode: "day",   pbp: null },
   nhl:  { label: "NHL",  name: "NHL",                    path: "hockey/nhl",                                           mode: "day",   pbp: null },
   mlb:  { label: "MLB",  name: "MLB",                    path: "baseball/mlb",                                         mode: "day",   pbp: "baseball" },
+  cbase: { label: "NCAA Base", name: "College Baseball",  path: "baseball/college-baseball",                 college: true, mode: "day", pbp: "baseball" },
+  // ESPN files softball under baseball
+  sball: { label: "NCAA Soft", name: "College Softball",  path: "baseball/college-softball",                 college: true, mode: "day", pbp: "baseball" },
   epl:  { label: "EPL",  name: "Premier League",         path: "soccer/eng.1",                                         mode: "matchweek", pbp: "soccer" },
 };
-const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "mlb", "epl"];
+const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "mlb", "cbase", "sball", "epl"];
 
 const memo = new Map(); // url -> {t, p}
 async function getJSON(url, maxAgeMs = 15000) {
@@ -277,7 +280,7 @@ async function confList(sp) {
   try {
     const walk = g => {
       const ents = g.standings?.entries || [];
-      if (ents.length) {
+      if (ents.length && !/^NCAA Division/i.test(g.name || "")) {
         const n = confName(g.name);
         if (!byName.has(n)) byName.set(n, []);
         for (const e of ents) if (e.team?.id) byName.get(n).push(String(e.team.id));
@@ -426,7 +429,7 @@ function toGame(sp, e, ranks, confs) {
   const c = e.competitions[0];
   const teams = ["away", "home"].map(h => c.competitors.find(x => x.homeAway === h) || {}).map(x => ({
     id: String(x.team?.id), name: x.team?.shortDisplayName || x.team?.displayName, logo: logo(x.team),
-    score: x.score, rank: ranks.map.get(String(x.team?.id)) || 0, rec: x.records?.[0]?.summary || "",
+    score: x.score, rank: ranks.map.get(String(x.team?.id)) || (x.curatedRank?.current <= 25 ? x.curatedRank.current : 0), rec: x.records?.[0]?.summary || "",
     winner: x.winner, conf: confs.get(String(x.team?.id)) || (c.conferenceCompetition && c.groups?.shortName) || "",
   }));
   const st = c.status?.type || e.status?.type || {};
@@ -508,7 +511,7 @@ async function renderGame(r, quiet) {
   const cs = ["away", "home"].map(h => comp.competitors?.find(x => x.homeAway === h) || {});
   const showScore = st.state !== "pre";
   const side = x => {
-    const rank = ranks.map.get(String(x.team?.id));
+    const rank = ranks.map.get(String(x.team?.id)) || (x.curatedRank?.current <= 25 ? x.curatedRank.current : 0) || (+x.rank <= 25 ? +x.rank : 0);
     return `<div>${img(logo(x.team))}<a class="nm tl" href="#/team/${sp}/${esc(x.team?.id)}">${rank ? `<span class="rk">${rank}</span> ` : ""}${esc(x.team?.shortDisplayName || x.team?.displayName)}</a>
       <div class="rec">${esc(x.record?.[0]?.summary || x.record?.[0]?.displayValue || "")}</div>
       <button class="${isFav(sp, x.team?.id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(x.team?.id)}');render(true)" aria-label="Favorite">★</button></div>`;
@@ -671,7 +674,7 @@ function boxHTML(sp, d, cs, state) {
     }
   }
   html += teamStats;
-  return html || `<div class="msg">No box score yet.</div>`;
+  return html || `<div class="msg">${state === "post" ? "ESPN only has the final score for this game." : "No box score yet."}</div>`;
 }
 
 function pbpHTML(sp, d, cs) {
@@ -724,11 +727,11 @@ function pitchesHTML(d, cs) {
     const key = per.type + per.number;
     let h = byKey.get(key);
     if (!h) { h = { key, top: per.type === "Top", num: per.number, label: per.displayValue, abs: [], byAb: new Map() }; byKey.set(key, h); halves.push(h); }
-    if (p.type?.type === "start-inning" || p.type?.type === "end-inning") continue;
+    const t = p.type?.type || { 1: "start-batterpitcher", 57: "play-result", 99: "end-batterpitcher", 58: "end-inning", 59: "start-inning" }[p.type?.id] || "";
+    if (t === "start-inning" || t === "end-inning") continue;
     const id = p.atBatId || p.id;
     let ab = h.byAb.get(id);
     if (!ab) { ab = { who: "", pitches: [], results: [], events: [], away: null, home: null, scoring: false }; h.byAb.set(id, ab); h.abs.push(ab); }
-    const t = p.type?.type || "";
     if (t === "start-batterpitcher") ab.who = p.text || "";
     else if (p.summaryType === "P") ab.pitches.push(p);
     else if (t === "play-result") ab.results.push(p.text || "");
@@ -736,7 +739,7 @@ function pitchesHTML(d, cs) {
     if (p.awayScore != null) { ab.away = p.awayScore; ab.home = p.homeScore; }
     if (p.scoringPlay) ab.scoring = true;
   }
-  if (!halves.length) return `<div class="msg">No pitches yet.</div>`;
+  if (!halves.length) return `<div class="msg">${d.header?.competitions?.[0]?.status?.type?.state === "post" ? "ESPN has no pitch-by-pitch for this game." : "No pitches yet."}</div>`;
   halves.reverse();
   if (!gameUI.open.size) gameUI.open.add(halves[0].key);
   const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
@@ -750,12 +753,27 @@ function pitchesHTML(d, cs) {
       <span class="s dim">${last ? esc(last.away) + "–" + esc(last.home) : ""}</span></summary>` +
       [...h.abs].reverse().filter(a => a.who || a.results.length || a.events.length).map(a => {
         const who = a.who.replace(/^(.*) pitches to (.*)$/, "$2 vs $1");
-        const result = a.results[a.results.length - 1] || "";
+        let result = a.results[a.results.length - 1] || "";
+        let seq = null;
+        const m = !a.pitches.length && /\s*\((\d)-(\d) ?([A-Z]*)\)/.exec(result);
+        if (m) {
+          result = (result.slice(0, m.index) + result.slice(m.index + m[0].length)).replace(/\.?$/, ".");
+          const inPlay = !/struck out|walked|intentional|hit by pitch|catcher's interference/i.test(result);
+          const name = { B: ["b", "Ball"], K: ["s", "Called strike"], S: ["s", "Swinging strike"], F: ["s", "Foul"] };
+          let b = 0, k = 0;
+          seq = [...m[3]].map(ch => {
+            const [kind, label] = name[ch] || ["s", ch];
+            if (kind === "b") b++; else if (ch !== "F" || k < 2) k++;
+            return { kind, label, count: b > 3 || k > 2 ? "" : `${b}-${k}` };
+          });
+          if (inPlay) seq.push({ kind: "x", label: "In play", count: "" });
+        }
         const events = [...new Set([...a.events, ...a.results.slice(0, -1)])].filter(e => e !== result);
         return `<div class="ab ${a.scoring ? "score" : ""}">
           <div class="ab-top"><span class="dim">${esc(who)}</span>${a.scoring ? `<span class="s">${esc(a.away)}–${esc(a.home)}</span>` : ""}</div>
-          ${result ? `<div class="ab-res">${esc(result)}</div>` : ""}
+          ${result ? `<div class="${a.who ? "ab-res" : "ab-ev dim"}">${esc(result)}</div>` : ""}
           ${events.map(e => `<div class="ab-ev dim">${esc(e)}</div>`).join("")}
+          ${seq ? `<div class="pitches">${seq.map((p, i) => `<div class="pt"><span class="pc ${p.kind}">${i + 1}</span><span>${esc(p.label)}</span><span></span><span class="dim cnt">${p.count}</span></div>`).join("")}</div>` : ""}
           ${a.pitches.length ? `<div class="pitches">${a.pitches.map((p, i) => {
             const k = kindOf(p);
             const res = k === "x" ? "In play" : (p.type?.text || "");
