@@ -11,6 +11,7 @@ A fast, no-clutter scoreboard for the phone. One static `index.html`, no backend
 | MLB | Day | Box score (R H E), pitch by pitch |
 | College baseball and softball | Day | Box score (R H E), pitch by pitch, where ESPN has them (about 1 in 8 regular-season games; all postseason games) |
 | Premier League | Matchweek | Match stats, timeline |
+| Women's World Cup 2027 | Day | Match stats, timeline, group tables (shown in the sport row from May 15 to Aug 15, 2027) |
 
 - **College:** AP, Coaches and CFP ranks on every game. Ranked games are sorted first. Filters for Top 25 and conference, plus a full rankings page with movement, previous rank and points.
 - **Favorites:** the ★ tab shows your teams' games today across every sport, then each team's next game, sorted by date. Star teams from a game page, or in bulk from Settings (⚙): a searchable team picker per sport, with star-all and clear buttons for each college conference. Favorites are saved on the device and pinned to the top of every scoreboard.

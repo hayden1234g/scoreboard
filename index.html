@@ -177,9 +177,12 @@ const SPORTS = {
   cbase: { label: "NCAA Base", name: "College Baseball",  path: "baseball/college-baseball",                 college: true, mode: "day", pbp: "baseball" },
   // ESPN files softball under baseball
   sball: { label: "NCAA Soft", name: "College Softball",  path: "baseball/college-softball",                 college: true, mode: "day", pbp: "baseball" },
+  // tournaments: only shown in the sport row between from and to (wide on purpose; dates from memory, not ESPN)
+  wwc:  { label: "WWC",  name: "Women's World Cup",      path: "soccer/fifa.wwc", mode: "day", pbp: "soccer", from: "2027-05-15", to: "2027-08-15" },
   epl:  { label: "EPL",  name: "Premier League",         path: "soccer/eng.1",                                         mode: "matchweek", pbp: "soccer" },
 };
-const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "mlb", "cbase", "sball", "epl"];
+const ALL = ["cfb", "nfl", "mbb", "wbb", "nba", "nhl", "mlb", "cbase", "sball", "wwc", "epl"];
+const inWindow = k => { const s = SPORTS[k], t = new Date().toISOString().slice(0, 10); return !s.from || (t >= s.from && t <= s.to); };
 
 const memo = new Map(); // url -> {t, p}
 async function getJSON(url, maxAgeMs = 15000) {
@@ -217,7 +220,7 @@ const isFav = (sp, id) => favs.has(sp + ":" + id);
 function toggleFav(sp, id) { const k = sp + ":" + id; favs.has(k) ? favs.delete(k) : favs.add(k); store.set("favs", [...favs]); }
 function sportOrder() {
   const saved = store.get("order", []).filter(k => SPORTS[k]);
-  return [...saved, ...ALL.filter(k => !saved.includes(k))];
+  return [...saved, ...ALL.filter(k => !saved.includes(k))].filter(inWindow);
 }
 const hidden = () => new Set(store.get("hidden", []));
 const visibleSports = () => sportOrder().filter(k => !hidden().has(k));
@@ -402,7 +405,7 @@ async function renderScores(r, quiet) {
     sub += `<select onchange="filt.conf['${sp}']=this.value;render(true)"><option value="">All conferences</option>${allConfs.map(c => `<option ${c === confSel ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
     sub += `<a class="tog" href="#/rankings/${sp}">Rankings</a>`;
   }
-  if (HAS_STANDINGS(sp)) sub += `<a class="tog" href="#/standings/${sp}">${sp === "epl" ? "Table" : "Standings"}</a>`;
+  if (HAS_STANDINGS(sp)) sub += `<a class="tog" href="#/standings/${sp}">${sp === "epl" ? "Table" : SPORTS[sp].pbp === "soccer" ? "Groups" : "Standings"}</a>`;
   $("sub").innerHTML = sub;
 
   let shown = games;
@@ -465,7 +468,7 @@ function card(sp, g, withSport) {
   const tag = withSport ? `<b>${esc(SPORTS[sp].label)}</b> · ` : "";
   const left = tag + (live ? `<span class="live">${esc(st.shortDetail)}</span>` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`);
   const right = live && sit.downDistanceText ? esc(sit.downDistanceText) : esc((c.broadcasts || []).flatMap(b => b.names).join(", "));
-  const label = gameLabel(c.notes?.find(n => n.headline)?.headline, g.e.season?.type === 3);
+  const label = gameLabel(c.notes?.find(n => n.headline)?.headline || (SPORTS[sp].from ? String(c.altGameNote || "").replace(/^[^,]*, /, "") : ""));
   return `<a class="game ${g.fav ? "fav" : ""}" href="#/game/${sp}/${g.e.id}">${topLine(label, c.neutralSite, c.venue)}${row(teams[0], teams[1])}${row(teams[1], teams[0])}
     <div class="st"><span>${left}</span><span class="r">${right}</span></div></a>`;
 }
@@ -516,7 +519,7 @@ async function renderGame(r, quiet) {
       <div class="rec">${esc(x.record?.[0]?.summary || x.record?.[0]?.displayValue || "")}</div>
       <button class="${isFav(sp, x.team?.id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(x.team?.id)}');render(true)" aria-label="Favorite">★</button></div>`;
   };
-  const label = gameLabel(d.header?.gameNote || comp.notes?.find(n => n.headline)?.headline, d.header?.season?.type === 3);
+  const label = gameLabel(d.header?.gameNote || comp.notes?.find(n => n.headline)?.headline || (s.from ? String(comp.altGameNote || "").replace(/^[^,]*, /, "") : ""));
   let html = `<div class="hdr">${topLine(label, comp.neutralSite, d.gameInfo?.venue)}${side(cs[0])}<div>
       ${showScore ? `<div class="big">${esc(cs[0].score)}–${esc(cs[1].score)}</div>` : ""}
       <div class="${st.state === "in" ? "st" : "dim"}" style="border:0;justify-content:center"><span class="${st.state === "in" ? "live" : ""}">${esc(st.state === "pre" ? fmtDate(comp.date) + " · " + fmtTime(comp.date) : st.detail)}</span></div>
@@ -959,6 +962,7 @@ const STAND_COLS = {
   nba: [["W", "wins"], ["L", "losses"], ["PCT", "winPercent"], ["GB", "gamesBehind"], ["L10", "Last Ten Games"], ["STRK", "streak"], ["HOME", "Home"], ["AWAY", "Road"]],
   nhl: [["GP", "gamesPlayed"], ["W", "wins"], ["L", "losses"], ["OTL", "otLosses"], ["PTS", "points"], ["GF", "pointsFor"], ["GA", "pointsAgainst"], ["DIFF", "pointDifferential"], ["L10", "Last Ten Games"], ["STRK", "streak"]],
   mlb: [["W", "wins"], ["L", "losses"], ["PCT", "winPercent"], ["GB", "gamesBehind"], ["L10", "Last Ten Games"], ["STRK", "streak"], ["HOME", "Home"], ["AWAY", "Road"], ["RS", "pointsFor"], ["RA", "pointsAgainst"], ["DIFF", "pointDifferential"]],
+  wwc: [["PTS", "points"], ["GP", "gamesPlayed"], ["W", "wins"], ["D", "ties"], ["L", "losses"], ["GD", "pointDifferential"], ["GF", "pointsFor"], ["GA", "pointsAgainst"]],
   epl: [["PTS", "points"], ["GP", "gamesPlayed"], ["W", "wins"], ["D", "ties"], ["L", "losses"], ["GD", "pointDifferential"], ["GF", "pointsFor"], ["GA", "pointsAgainst"]],
 };
 const HAS_STANDINGS = sp => !!STAND_COLS[sp];
@@ -966,7 +970,8 @@ const HAS_STANDINGS = sp => !!STAND_COLS[sp];
 async function renderStandings(r) {
   const { sp } = r, s = SPORTS[sp];
   if (!HAS_STANDINGS(sp)) return go(`#/scores/${sp}`);
-  const split = sp !== "epl";
+  const soccer = SPORTS[sp].pbp === "soccer";
+  const split = !soccer;
   const lvl = split ? store.get("stand." + sp, sp === "nba" ? "conf" : "div") : "conf";
   $("sub").innerHTML = `<a class="tog" href="#/scores/${sp}">‹ Scores</a>` + (split ? ["div", "conf"].map(k =>
     `<button class="tog ${lvl === k ? "on" : ""}" onclick="store.set('stand.${sp}','${k}');render()">${k === "div" ? "Division" : sp === "mlb" ? "League" : "Conference"}</button>`).join("") : "");
@@ -986,7 +991,7 @@ async function renderStandings(r) {
   const num = (row, k) => { const v = row.st[k]?.value; return typeof v === "number" ? v : parseFloat(row.st[k]?.displayValue) || 0; };
   const seed = row => num(row, "playoffSeed") || 99;
   for (const t of tables) t.rows.sort(
-    sp === "epl" ? (a, b) => num(a, "rank") - num(b, "rank")
+    soccer ? (a, b) => num(a, "rank") - num(b, "rank")
     : sp === "nhl" ? (a, b) => num(b, "points") - num(a, "points") || num(a, "gamesPlayed") - num(b, "gamesPlayed") || seed(a) - seed(b)
     : lvl === "conf" ? (a, b) => seed(a) - seed(b)
     : (a, b) => num(b, "winPercent") - num(a, "winPercent") || seed(a) - seed(b));
@@ -1001,12 +1006,12 @@ async function renderStandings(r) {
   };
   let html = "";
   for (const t of tables) {
-    html += `<h2>${esc(t.name.replace(/^\d{4}-\d{2} /, ""))}</h2><div class="scroll"><table><tr><th>${lvl === "conf" && sp !== "epl" ? "Seed · Team" : "Team"}</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
+    html += `<h2>${esc(t.name.replace(/^\d{4}-\d{2} /, ""))}</h2><div class="scroll"><table><tr><th>${lvl === "conf" && !soccer ? "Seed · Team" : "Team"}</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
       t.rows.map((row, i) => {
         const fav = isFav(sp, row.team.id);
         if (row.note?.description) zones.set(row.note.description, row.note.color);
         const stripe = row.note?.color ? `box-shadow: inset 3px 0 0 ${esc(row.note.color)}` : "";
-        return `<tr class="${fav ? "favrow" : ""}"><td style="${stripe}"><span class="team"><span class="rk" style="min-width:16px;text-align:right">${lvl === "conf" && sp !== "epl" && num(row, "playoffSeed") ? num(row, "playoffSeed") : i + 1}</span>${img(logo(row.team))}<a class="nm tl" href="#/team/${sp}/${esc(row.team.id)}">${esc(row.team.shortDisplayName || row.team.abbreviation)}</a>${fav ? `<span class="star">★</span>` : ""}</span></td>
+        return `<tr class="${fav ? "favrow" : ""}"><td style="${stripe}"><span class="team"><span class="rk" style="min-width:16px;text-align:right">${lvl === "conf" && !soccer && num(row, "playoffSeed") ? num(row, "playoffSeed") : i + 1}</span>${img(logo(row.team))}<a class="nm tl" href="#/team/${sp}/${esc(row.team.id)}">${esc(row.team.shortDisplayName || row.team.abbreviation)}</a>${fav ? `<span class="star">★</span>` : ""}</span></td>
           ${cols.map(c => `<td${c[1] === "points" ? ' style="font-weight:700"' : ""}>${esc(val(row, c[1]))}</td>`).join("")}</tr>`;
       }).join("") + `</table></div>`;
   }
