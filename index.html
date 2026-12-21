@@ -294,6 +294,20 @@ async function confList(sp) {
   } catch {}
   return [...byName].map(([name, ids]) => ({ name, ids: [...new Set(ids)] })).sort((a, b) => a.name.localeCompare(b.name));
 }
+// id -> team for a league. ESPN's /teams list stopped sending the CORS header (Dec 2026), so a browser can't
+// read it; when it fails, the teams come from the standings (which still can be read) instead.
+async function teamMap(sp) {
+  try {
+    const td = await api.teams(sp);
+    const m = new Map((td.sports?.[0]?.leagues?.[0]?.teams || []).map(t => [String(t.team.id), t.team]));
+    if (m.size) return m;
+  } catch {}
+  const m = new Map();
+  const walk = g => { for (const e of g.standings?.entries || []) if (e.team?.id && !m.has(String(e.team.id))) m.set(String(e.team.id), e.team); (g.children || []).forEach(walk); };
+  walk(await api.standings(sp));
+  if (!m.size) throw new Error("no team list from ESPN");
+  return m;
+}
 async function confMap(sp) {
   const map = new Map();
   for (const c of await confList(sp)) for (const id of c.ids) map.set(id, c.name);
@@ -797,8 +811,8 @@ async function teamNext(sp, id) {
   const now = Date.now();
   if (sp === "epl") {
     // ESPN's EPL team schedule only lists past results, so the next match comes from the season list
-    const [rows, td] = await Promise.all([eplSeason(), api.teams(sp)]);
-    const team = td.sports?.[0]?.leagues?.[0]?.teams?.map(t => t.team).find(t => String(t.id) === id) || {};
+    const [rows, tm] = await Promise.all([eplSeason(), teamMap(sp).catch(() => new Map())]);
+    const team = tm.get(id) || {};
     const mine = rows.filter(r => r[3] === id || r[4] === id);
     const pick = async r => r && (await api.scoreboard(sp, { dates: ymd(new Date(r[2])) })).events?.find(e => e.id === r[0]);
     const nextRow = mine.find(r => Date.parse(r[2]) > now - 3 * 3600e3);
@@ -885,9 +899,7 @@ async function renderTeams(r) {
   $("main").innerHTML = `<div class="msg">Loading teams…</div>`;
   let teams, confs;
   try {
-    const [td, cl] = await Promise.all([api.teams(sp), confList(sp)]);
-    teams = new Map((td.sports?.[0]?.leagues?.[0]?.teams || []).map(t => [String(t.team.id), t.team]));
-    confs = cl;
+    [teams, confs] = await Promise.all([teamMap(sp), confList(sp)]);
   } catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load teams (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
   if (route().view !== "teams" || route().sp !== sp) return;
 
@@ -1029,7 +1041,7 @@ async function renderTeam(r) {
     const reqs = [api.schedule(sp, id)];
     if (s.mode === "week") reqs.push(api.schedule(sp, id, "seasontype=3").catch(() => null)); // bowls / playoffs
     [ds, ranks] = await Promise.all([Promise.all(reqs), rankMap(sp)]);
-    if (sp === "epl") extra = await eplUpcoming(id, ds[0]?.events || []);
+    if (sp === "epl") extra = await eplUpcoming(id, ds[0]?.events || []).catch(() => []); // played matches still show
   } catch (e) { $("main").innerHTML = `<div class="msg err">Couldn't load this team (${esc(e.message)}).<br><button class="tog" onclick="render()">Try again</button></div>`; return; }
   if (route().view !== "team" || route().a !== id) return;
 
@@ -1077,8 +1089,7 @@ async function renderTeam(r) {
 
 // EPL team schedules only list past results: add the rest of the season from the season list
 async function eplUpcoming(id, have) {
-  const [rows, td] = await Promise.all([eplSeason(), api.teams("epl")]);
-  const teams = new Map((td.sports?.[0]?.leagues?.[0]?.teams || []).map(t => [String(t.team.id), t.team]));
+  const [rows, teams] = await Promise.all([eplSeason(), teamMap("epl").catch(() => new Map())]);
   const got = new Set(have.map(e => e.id));
   return rows.filter(r => (r[3] === id || r[4] === id) && !got.has(r[0])).map(r => ({
     id: r[0], date: r[2], seasonType: have[0]?.seasonType, status: { type: { state: Date.parse(r[2]) < Date.now() - 3 * 3600e3 ? "post" : "pre" } },
