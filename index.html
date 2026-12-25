@@ -480,8 +480,11 @@ function card(sp, g, withSport) {
       <div class="sc ${lose ? "lose" : ""}">${st.state === "pre" ? "" : esc(t.score)}</div>`;
   };
   const tag = withSport ? `<b>${esc(SPORTS[sp].label)}</b> · ` : "";
-  const left = tag + (live ? `<span class="live">${esc(st.shortDetail)}</span>` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`);
-  const right = live && sit.downDistanceText ? esc(sit.downDistanceText) : esc((c.broadcasts || []).flatMap(b => b.names).join(", "));
+  const tv = (c.broadcasts || []).flatMap(b => b.names || []).join(", ");
+  // live football uses the right side for down & distance, so the channel moves next to the clock
+  const tvLeft = live && sit.downDistanceText && tv;
+  const left = tag + (live ? `<span class="live">${esc(st.shortDetail)}</span>${tvLeft ? " · " + esc(tv) : ""}` : done ? esc(st.shortDetail) : `${esc(fmtTime(g.e.date))}${SPORTS[sp].mode !== "day" ? " · " + esc(fmtDate(g.e.date)) : ""}`);
+  const right = live && sit.downDistanceText ? esc(sit.downDistanceText) : esc(tv);
   const label = gameLabel(c.notes?.find(n => n.headline)?.headline || (SPORTS[sp].from ? String(c.altGameNote || "").replace(/^[^,]*, /, "") : ""));
   return `<a class="game ${g.fav ? "fav" : ""}" href="#/game/${sp}/${g.e.id}">${topLine(label, c.neutralSite, c.venue)}${row(teams[0], teams[1])}${row(teams[1], teams[0])}
     <div class="st"><span>${left}</span><span class="r">${right}</span></div></a>`;
@@ -533,10 +536,13 @@ async function renderGame(r, quiet) {
       <div class="rec">${esc(x.record?.[0]?.summary || x.record?.[0]?.displayValue || "")}</div>
       <button class="${isFav(sp, x.team?.id) ? "on" : ""}" onclick="toggleFav('${sp}','${esc(x.team?.id)}');render(true)" aria-label="Favorite">★</button></div>`;
   };
+  const bc = (comp.broadcasts || []).filter(b => b.type?.shortName !== "Radio"), nat = bc.filter(b => b.isNational || b.market?.type === "National");
+  const tv = [...new Set((nat.length ? nat : bc).map(b => b.media?.shortName).filter(Boolean))].join(", "); // national channels first; local ones only when that's all there is
   const label = gameLabel(d.header?.gameNote || comp.notes?.find(n => n.headline)?.headline || (s.from ? String(comp.altGameNote || "").replace(/^[^,]*, /, "") : ""));
   let html = `<div class="hdr">${topLine(label, comp.neutralSite, d.gameInfo?.venue)}${side(cs[0])}<div>
       ${showScore ? `<div class="big">${esc(cs[0].score)}–${esc(cs[1].score)}</div>` : ""}
       <div class="${st.state === "in" ? "st" : "dim"}" style="border:0;justify-content:center"><span class="${st.state === "in" ? "live" : ""}">${esc(st.state === "pre" ? fmtDate(comp.date) + " · " + fmtTime(comp.date) : st.detail)}</span></div>
+      ${tv && st.state !== "post" ? `<div class="dim" style="text-align:center;font-size:12px">${esc(tv)}</div>` : ""}
     </div>${side(cs[1])}</div>`;
 
   // line score
